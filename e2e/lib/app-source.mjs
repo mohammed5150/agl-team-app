@@ -37,7 +37,6 @@ const result = esbuild.buildSync({
   // The same production values build.js compiles in: demo data off.
   define: {
     __SHOW_DEMO__: "false",
-    __EMBED_TEAM_DIRECTORY__: "false",
     __APP_VERSION__: JSON.stringify("e2e"),
   },
 });

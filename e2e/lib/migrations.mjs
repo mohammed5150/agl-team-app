@@ -37,6 +37,12 @@ export const MIGRATION_ORDER = [
 // Present in the repository, deliberately NOT applied to the local database.
 // Each entry says why, so the next reader does not "fix" the omission.
 export const NOT_APPLIED_LOCALLY = {
+  // The shape of the private data file that fills approved_team_logins and
+  // maps Team Mail IDs to employees, shown with placeholders. The real file
+  // (*.local.sql) holds staff personal addresses and is gitignored. The test
+  // accounts are approved by e2e/lib/seed.mjs instead.
+  "supabase_team_onboarding_data.example.sql":
+    "placeholder example of a gitignored data file; e2e seeds its own accounts",
   // Reference DDL for the Slack alert pipeline. It needs pg_net and secrets
   // that live only in the Supabase dashboard, and it would post to Slack.
   "supabase_slack_notify.sql":
