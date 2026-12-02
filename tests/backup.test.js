@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, existsSync, rmSync, readdirSync, readdirSync
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { backup, TABLES } from "../scripts/backup-supabase.mjs";
+import { backup, TABLES, DERIVED_TABLES } from "../scripts/backup-supabase.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -279,8 +279,16 @@ describe("table coverage", () => {
     }
 
     expect(declared.size).toBeGreaterThan(5); // the scan actually found something
-    const notBackedUp = [...declared].filter(t => !TABLES.includes(t)).sort();
+    // DERIVED_TABLES are rebuilt from another table on restore and are the
+    // one written-down exception (see scripts/backup-supabase.mjs).
+    const notBackedUp = [...declared]
+      .filter(t => !TABLES.includes(t) && !DERIVED_TABLES.includes(t)).sort();
     expect(notBackedUp).toEqual([]);
+  });
+
+  it("does not back up a derived table as well as its source", () => {
+    expect(DERIVED_TABLES).toContain("employee_directory");
+    expect(TABLES.filter(t => DERIVED_TABLES.includes(t))).toEqual([]);
   });
 
   it("lists no table the migrations do not create", () => {

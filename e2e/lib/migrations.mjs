@@ -28,18 +28,15 @@ export const MIGRATION_ORDER = [
   "supabase_view_grants_hardening.sql",
   "supabase_overtime_guard_fix.sql",
   "supabase_expired_session_fix.sql",
+  "supabase_advisor_remediation.sql",
+  "supabase_private_helpers.sql",
+  "supabase_studio_pages.sql",
+  "supabase_grant_alignment.sql",
 ];
 
 // Present in the repository, deliberately NOT applied to the local database.
 // Each entry says why, so the next reader does not "fix" the omission.
 export const NOT_APPLIED_LOCALLY = {
-  // Fails on a fresh database: it alters backup.employees_backup_20260808, a
-  // snapshot table that exists only in production. The part that matters to
-  // the app (moving the RLS helpers from `public` to the private `app` schema)
-  // changes where the helpers live, not what any policy decides, so the local
-  // database behaves the same with the helpers still in `public`.
-  "supabase_private_helpers.sql":
-    "needs a production-only backup table; cannot run on a fresh database",
   // Reference DDL for the Slack alert pipeline. It needs pg_net and secrets
   // that live only in the Supabase dashboard, and it would post to Slack.
   "supabase_slack_notify.sql":

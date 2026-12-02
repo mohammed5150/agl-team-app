@@ -34,7 +34,7 @@ what the UI offers. See `docs/SECURITY.md` for the full model.
 
 | View | Purpose |
 |---|---|
-| `employee_directory` | Column-limited colleague list that keeps the directory working after `employees` was narrowed to self-or-staff. It is `SECURITY DEFINER`, which is why `supabase_view_grants_hardening.sql` must make it read-only — default grants would let any signed-in user write straight past RLS. |
+| `employee_directory` | Column-limited colleague list (id, name, role, section, designation, employment status) that keeps the directory working after `employees` was narrowed to self-or-staff. A table, not a view: `supabase_advisor_remediation.sql` replaced the original `SECURITY DEFINER` view with a table that has its own RLS policy and is kept in step with `employees` by the `sync_employee_directory` trigger. Signed-in users may read it; nobody may write it directly. |
 | `audit_approvals` | Manager view over approval events in `audit_log`. |
 | `audit_privileged_changes` | Manager view over role/tier/grading changes. |
 | `client_error_summary` | Aggregated front-end error reporting for `docs/MONITORING.md`. |
@@ -97,3 +97,41 @@ approval stage (and the only overtime stage); employees see their own rows.
 The nightly backup workflow and the restore runbook are documented in
 `docs/BACKUP_RESTORE.md`; the backup uses the service-role key held only in
 GitHub secrets — it must never appear in the client bundle.
+
+## Checking for drift
+
+The live database and these migration files can drift apart: a change made in
+the Supabase dashboard takes effect immediately and leaves no file behind. That
+happened three times before it was noticed (steps 22 and 24 in the README list,
+and a set of grant revokes), and for months the repository described a database
+that no longer existed.
+
+**Production is the reference.** It is the system people use. When the two
+disagree, the migration files are corrected to describe production, unless
+production is found to be wrong, in which case it is fixed by a new migration
+applied through the normal route.
+
+To compare them:
+
+1. `npm run e2e:db` builds a database from the migration files.
+2. Run `scripts/schema-fingerprint.sql` against it and against production. It
+   reads catalog tables only.
+3. Compare the two outputs.
+
+A fresh build was last compared with production on 2026-12-02. Three
+differences remain, each understood:
+
+| Difference | Why it is left |
+|---|---|
+| The Slack alert pipeline (`app.slack_notify_config`, `app.notify_slack`, `public.get_slack_notify_config`, four `slack_*` triggers) exists only in production | `supabase_slack_notify.sql` needs dashboard secrets and posts to Slack; it is not applied to a test database |
+| `backup.employees_backup_20260808` exists only in production | A one-off snapshot of real roster data taken before an import. It is not something a fresh database should contain |
+| Five functions have identical logic but different md5: `guard_auth_user_approved`, `guard_employee_email_approved`, `guard_leave_overlap`, `guard_overtime_daily_total`, `prune_audit_log` | Production holds them without their comments. The statements were compared line by line and are the same |
+
+**Rule for new changes:** write the migration file first, apply that file, and
+commit it in the same change. If something must be changed in the dashboard in
+an emergency, copy the statement into a migration file the same day. Supabase
+records every dashboard migration in `supabase_migrations.schema_migrations`,
+with its SQL, which is how steps 22 and 24 were recovered.
+
+`studio_pages` (step 24) is in production and in the migrations but is read by
+no code in this repository. Whether it is still wanted is an open question.

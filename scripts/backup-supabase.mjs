@@ -58,12 +58,23 @@ export const TABLES = [
   "profile_unlock_audit",
   "audit_log",
   "client_errors",
+  "studio_pages",
 ];
+
+// Tables the migrations create that are deliberately NOT backed up, because
+// every row is rebuilt from another table. employee_directory is a copy of six
+// columns of employees, maintained by the sync_employee_directory trigger:
+// restoring employees refills it, and restoring it separately would only race
+// that trigger. tests/backup.test.js treats this list as the one permitted
+// exception to "every table is backed up", so adding a table here is a
+// decision someone has to write down.
+export const DERIVED_TABLES = ["employee_directory"];
 
 /** Tables whose absence is normal — optional migrations, not an error. */
 const OPTIONAL = new Set([
   "overtime_requests",
   "push_subscriptions",
+  "studio_pages",
   "approved_team_logins",
   "profile_unlock_audit",
   "audit_log",

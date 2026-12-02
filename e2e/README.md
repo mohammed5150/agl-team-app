@@ -47,17 +47,15 @@ files in the order given in `README.md`; the list lives in
 migration file exists that is in neither that list nor its documented
 exclusions, or if the list and the README disagree.
 
-Two files are not applied, with reasons recorded next to them:
+One file is not applied, with the reason recorded next to it:
 
-- `supabase_private_helpers.sql` cannot run on a fresh database. It alters
-  `backup.employees_backup_20260808`, which exists only in production.
 - `supabase_slack_notify.sql` needs dashboard secrets and would post to Slack.
 
-**The local database is therefore the repository's migrations, not a copy of
-production.** Production has drifted from the repository in at least one
-place: its update policies on `leave_requests` and `overtime_requests` are
-named `lr_update_authorized` / `ot_update_authorized`, which no migration here
-creates. A pass here means "works on a database built from this repository".
+**The local database matches production**, apart from three understood
+differences listed in `docs/DATABASE.md` under "Checking for drift": the Slack
+pipeline, a production-only backup table, and five functions whose comments
+differ. That was not true when this suite was first written; production had
+three migrations the repository did not.
 
 ## Test accounts
 
