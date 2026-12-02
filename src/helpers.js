@@ -80,3 +80,24 @@ export const daysInRange = (s, e) => {
   }
   return out;
 };
+
+/**
+ * An id for a new leave request, overtime claim or announcement.
+ *
+ * These used to be LR-005, LR-006, ... from a counter kept in the browser's
+ * localStorage. Every browser started that counter at the same number, so two
+ * devices issued the same id: for one employee the second request overwrote
+ * the first, and for two employees the second save was refused.
+ *
+ * The id is now a millisecond timestamp plus four random characters, the same
+ * shape notifications already use. It sorts by creation time (until 2059,
+ * when the timestamp gains a character) and does not depend on anything
+ * stored on the device. `now` and `random` are injectable
+ * for tests.
+ */
+const ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // no 0/O, 1/I
+export function newRecordId(prefix, now = Date.now(), random = Math.random) {
+  let tail = "";
+  for (let i = 0; i < 4; i++) tail += ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length)];
+  return `${prefix}-${now.toString(36).toUpperCase()}-${tail}`;
+}

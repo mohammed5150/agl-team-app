@@ -26,3 +26,7 @@ scratchpad_out/
 # Local agent tooling — machine-specific, not part of the app.
 .grok/
 .superpowers/
+
+# Playwright end-to-end output (npm run e2e)
+test-results/
+playwright-report/

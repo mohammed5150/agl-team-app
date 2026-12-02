@@ -2,7 +2,7 @@ import { theme, defaultAttMonth } from "./src/constants.js";
 import { navItemsForRole } from "./src/nav.js";
 import { TIERS_CAP } from "./src/rating.js";
 import { INITIAL_EMPLOYEES, INITIAL_LEAVE_REQUESTS, INITIAL_ANNOUNCEMENTS, nfId, INITIAL_NOTIFICATIONS } from "./src/seedData.js";
-import { nextEmpId } from "./src/helpers.js";
+import { nextEmpId, newRecordId } from "./src/helpers.js";
 import { applyLeaveAction, newRequestRecipients } from "./src/leaveWorkflow.js";
 import { applyOvertimeAction, newOvertimeRecipients } from "./src/overtimeWorkflow.js";
 import { formatLeaveEvent, formatOvertimeEvent } from "./src/slackNotify.js";
@@ -17,7 +17,7 @@ import { canSetRatingTier, canViewAuditLog, canOffboardEmployee } from "./src/au
 import { auditFromDb } from "./src/auditLog.js";
 import { classifyPortalLoad, degradedMessage, mergeRoster, LOAD_FAILED_MESSAGE } from "./src/portalLoad.js";
 import { installErrorReporting, setRoute, reportError } from "./src/errorReporter.js";
-import { supa, subscribePush, unsubscribePush, sendPush, sendSlack, diffFieldsById, empToDb, empFromDb, lrToDb, lrFromDb, otToDb, otFromDb, annToDb, annFromDb, nfToDb, nfFromDb, diffById, pushSupported } from "./src/supabasePortal.js";
+import { supa, subscribePush, unsubscribePush, sendPush, sendSlack, diffFieldsById, empToDb, empFromDb, lrToDb, lrFromDb, otToDb, otFromDb, annToDb, annFromDb, nfToDb, nfFromDb, saveRows, pushSupported } from "./src/supabasePortal.js";
 import { Logo, Bd, Bt } from "./src/uiPrimitives.jsx";
 import { LoginPage } from "./src/LoginPage.jsx";
 import { ErrorBoundary } from "./src/ErrorBoundary.jsx";
@@ -56,9 +56,6 @@ function App() {
   const [overtimeRequests, setOvertimeRequests] = useState([]);
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
   const [announcements, setAnnouncements] = useState(INITIAL_ANNOUNCEMENTS);
-  const [nextLrId, setNextLrId] = useState(5);
-  const [nextOtId, setNextOtId] = useState(1);
-  const [nextAnnId, setNextAnnId] = useState(6);
   const [selectedMonth, setSelectedMonth] = useState(defaultAttMonth());
   const [showNotif, setShowNotif] = useState(false);
   const [syncError, setSyncError] = useState("");
@@ -132,9 +129,6 @@ function App() {
         const d = JSON.parse(raw);
         if (d && typeof d === "object") {
           if (Array.isArray(d.notifications)) setNotifications(d.notifications);
-          if (typeof d.nextLrId === "number") setNextLrId(d.nextLrId);
-          if (typeof d.nextOtId === "number") setNextOtId(d.nextOtId);
-          if (typeof d.nextAnnId === "number") setNextAnnId(d.nextAnnId);
         }
       }
     } catch (e) { console.warn("[portal] localStorage parse error:", e); }
@@ -413,15 +407,15 @@ function App() {
     return () => { mounted = false; subscription.unsubscribe(); };
   }, [loadPortalData]);
 
-  // Save UI-only state (notifications + counters) to localStorage
+  // Save UI-only state (notifications) to localStorage
   useEffect(() => {
     if (!hydrated.current) return;
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify({
-        notifications, nextLrId, nextOtId, nextAnnId,
+        notifications,
       }));
     } catch (e) { console.warn("[portal] localStorage save error:", e); }
-  }, [notifications, nextLrId, nextOtId, nextAnnId]);
+  }, [notifications]);
 
   // Debounced upsert: only rows that actually changed are pushed.
   // RLS policies restrict each user to writing rows they own/can manage,
@@ -458,15 +452,16 @@ function App() {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevLeaveRequestsRef.current;
-      const changed = diffById(baseline, leaveRequests);
-      if (!changed.length) return;
       // Only advance the diff baseline once the write is known to have landed.
       // Advancing it unconditionally drops failed rows out of every future
       // diff, so a rejected write was never retried and local state silently
       // diverged from the database.
-      supa.from("leave_requests").upsert(changed.map(lrToDb))
+      //
+      // saveRows, not upsert: an approval or withdrawal sent as an upsert is
+      // refused by the INSERT policy. See saveRows in src/supabasePortal.js.
+      saveRows(supa, "leave_requests", baseline, leaveRequests, lrToDb)
         .then(r => {
-          if (r.error) { console.error("leave_requests upsert:", r.error); setSyncError("Couldn't save leave request changes"); return; }
+          if (!r.ok) { console.error("leave_requests save:", r.error); setSyncError("Couldn't save leave request changes"); return; }
           if (prevLeaveRequestsRef.current === baseline) prevLeaveRequestsRef.current = leaveRequests;
         });
     }, 400);
@@ -477,11 +472,9 @@ function App() {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevOvertimeRef.current;
-      const changed = diffById(baseline, overtimeRequests);
-      if (!changed.length) return;
-      supa.from("overtime_requests").upsert(changed.map(otToDb))
+      saveRows(supa, "overtime_requests", baseline, overtimeRequests, otToDb)
         .then(r => {
-          if (r.error) { console.error("overtime_requests upsert:", r.error); setSyncError("Couldn't save overtime changes"); return; }
+          if (!r.ok) { console.error("overtime_requests save:", r.error); setSyncError("Couldn't save overtime changes"); return; }
           if (prevOvertimeRef.current === baseline) prevOvertimeRef.current = overtimeRequests;
         });
     }, 400);
@@ -492,15 +485,13 @@ function App() {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevAnnouncementsRef.current;
-      const changed = diffById(baseline, announcements);
-      if (!changed.length) return;
       // Only advance the diff baseline once the write is known to have landed.
       // Advancing it unconditionally drops failed rows out of every future
       // diff, so a rejected write was never retried and local state silently
       // diverged from the database.
-      supa.from("announcements").upsert(changed.map(annToDb))
+      saveRows(supa, "announcements", baseline, announcements, annToDb)
         .then(r => {
-          if (r.error) { console.error("announcements upsert:", r.error); setSyncError("Couldn't save announcement changes"); return; }
+          if (!r.ok) { console.error("announcements save:", r.error); setSyncError("Couldn't save announcement changes"); return; }
           if (prevAnnouncementsRef.current === baseline) prevAnnouncementsRef.current = announcements;
         });
     }, 400);
@@ -511,15 +502,13 @@ function App() {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevNotificationsRef.current;
-      const changed = diffById(baseline, notifications);
-      if (!changed.length) return;
       // Only advance the diff baseline once the write is known to have landed.
       // Advancing it unconditionally drops failed rows out of every future
       // diff, so a rejected write was never retried and local state silently
       // diverged from the database.
-      supa.from("notifications").upsert(changed.map(nfToDb))
+      saveRows(supa, "notifications", baseline, notifications, nfToDb)
         .then(r => {
-          if (r.error) { console.error("notifications upsert:", r.error); setSyncError("Couldn't save notification changes"); return; }
+          if (!r.ok) { console.error("notifications save:", r.error); setSyncError("Couldn't save notification changes"); return; }
           if (prevNotificationsRef.current === baseline) prevNotificationsRef.current = notifications;
         });
     }, 400);
@@ -1003,8 +992,7 @@ function App() {
   }, [currentUser, viewEmployee]);
 
   const submitLeave = useCallback(form => {
-    const id = `LR-${String(nextLrId).padStart(3,"0")}`;
-    setNextLrId(p => p + 1);
+    const id = newRecordId("LR");
     setLeaveRequests(p => [{
       id, empId:currentUser.id, empName:currentUser.name, section:currentUser.section || "",
       type:form.type, startDate:form.startDate, endDate:form.endDate, days:form.days, reason:form.reason,
@@ -1036,7 +1024,7 @@ function App() {
       empName: currentUser.name, type: form.type,
       startDate: form.startDate, endDate: form.endDate, days: form.days,
     }));
-  }, [currentUser, nextLrId, employees]);
+  }, [currentUser, employees]);
 
   const leaveAction = useCallback((rid, action, comment) => {
     const managerIds = employees.filter(e => e.role === "manager").map(e => e.id);
@@ -1063,8 +1051,7 @@ function App() {
   }, [currentUser, employees, leaveRequests]);
 
   const submitOvertime = useCallback(form => {
-    const id = `OT-${String(nextOtId).padStart(3,"0")}`;
-    setNextOtId(p => p + 1);
+    const id = newRecordId("OT");
     setOvertimeRequests(p => [{
       id, empId:currentUser.id, empName:currentUser.name, section:currentUser.section || "",
       workDate:form.workDate, hours:form.hours, reason:form.reason,
@@ -1093,7 +1080,7 @@ function App() {
     sendSlack(formatOvertimeEvent("submitted", {
       empName: currentUser.name, hours: form.hours, workDate: form.workDate,
     }));
-  }, [currentUser, nextOtId, employees]);
+  }, [currentUser, employees]);
 
   const overtimeAction = useCallback((rid, action, comment) => {
     const req = overtimeRequests.find(r => r.id === rid);
@@ -1161,8 +1148,7 @@ function App() {
   }, [currentUser, viewEmployee]);
 
   const addAnn = useCallback(a => {
-    const id = `ANN-${String(nextAnnId).padStart(3,"0")}`;
-    setNextAnnId(p => p + 1);
+    const id = newRecordId("ANN");
     const newAnn = {
       id, title:a.title, message:a.message, priority:a.priority,
       pinned:a.pinned || false, date:new Date().toISOString(),
@@ -1179,7 +1165,7 @@ function App() {
       })),
       ...p
     ]);
-  }, [nextAnnId, currentUser, employees]);
+  }, [currentUser, employees]);
 
   const delAnn = useCallback(id => {
     setAnnouncements(p => p.filter(a => a.id !== id));
@@ -1357,7 +1343,7 @@ function App() {
                   background: isA ? "rgba(232,112,42,0.12)" : "transparent",
                   color: isA ? theme.or : theme.td, fontSize:13, position:"relative"
                 }}>
-                <span style={{ fontSize:16 }}>{it.icon}</span>
+                <Ic name={it.icon} size={16} />
                 {sidebarOpen && <span style={{ fontWeight: isA ? 700 : 400, fontSize:12 }}>{it.label}</span>}
                 {bd2 && <span style={{
                   position:"absolute", top:3, right: sidebarOpen ? 8 : 0,

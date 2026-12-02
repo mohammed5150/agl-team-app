@@ -34,6 +34,7 @@ src/components/       feature modules (dashboards, leave, training, ...)
 src/                  constants, helpers, seed data, Supabase layer
 vendor/               self-hosted React / ReactDOM / supabase-js (pinned)
 tests/                vitest unit tests (npm test)
+e2e/                  Playwright end-to-end tests against local Supabase (npm run e2e)
 index.html            shell + CSP + initial styles
 manifest.json         PWA manifest
 sw.js                 service worker (network-first for HTML/JS, cache-first for icons)

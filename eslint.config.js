@@ -4,7 +4,7 @@ const reactHooks = require("eslint-plugin-react-hooks");
 const globals = require("globals");
 
 module.exports = [
-  { ignores: ["dist/**", "node_modules/**", "app.js", "vendor/**", "supabase/functions/**"] },
+  { ignores: ["dist/**", "node_modules/**", "app.js", "vendor/**", "supabase/functions/**", "test-results/**", "playwright-report/**"] },
   js.configs.recommended,
   {
     files: ["**/*.{js,jsx}"],
@@ -66,6 +66,20 @@ module.exports = [
     languageOptions: {
       sourceType: "module",
       globals: { ...globals.node },
+    },
+  },
+  {
+    // End-to-end tests run in Node, but hand small functions to the browser
+    // (page.evaluate), so both sets of globals are in scope.
+    files: ["e2e/**/*.mjs", "playwright.config.mjs"],
+    languageOptions: {
+      sourceType: "module",
+      globals: { ...globals.node, ...globals.browser },
+    },
+    rules: {
+      // Playwright fixtures take their dependencies as a destructured first
+      // argument; `async ({}, use) => …` is the documented way to take none.
+      "no-empty-pattern": "off",
     },
   },
   {

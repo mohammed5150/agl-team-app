@@ -14,6 +14,8 @@ npm run ci         # lint + test + build + verify-dist + smoke  (what CI runs)
 npm run verify-dist    # PII gate over the built bundle
 npm run smoke          # open the built app in real Chromium, assert it renders
 npm run preflight      # probe the live deployment from outside
+npm run e2e:db         # local Supabase (Docker): apply migrations, seed test accounts
+npm run e2e            # build, then Playwright end-to-end tests against that stack
 ```
 
 Single test file / single case:
@@ -26,6 +28,10 @@ npx vitest run -t "rejects a leave overlap"
 `npm run smoke` needs Chromium once: `npx playwright install --with-deps chromium`
 on Linux, or `npx playwright install chromium` on Windows — `--with-deps`
 installs OS packages and only exists there.
+
+End-to-end tests live in `e2e/` and are named `*.e2e.mjs` on purpose: there is
+no vitest config, so a `*.spec.*` or `*.test.*` file there would be collected
+as a unit test. They are not part of `npm run ci`; see `e2e/README.md`.
 
 ## Architecture
 
