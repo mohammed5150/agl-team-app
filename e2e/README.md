@@ -20,7 +20,7 @@ in `.github/workflows/ci.yml`, on Linux only.
 `app.jsx` owns state, routing and the Supabase sync, and no unit test mounts
 it. `scripts/smoke.mjs` proves the app comes up and deliberately stops there.
 Nothing checked that a user could actually sign in, apply for leave, or have
-it approved. This suite does, and on its first run it found six defects that
+it approved. This suite does, and on its first run it found eight defects that
 every other gate had passed (see "Defects this suite found").
 
 ## It cannot touch production
@@ -74,6 +74,9 @@ Every test starts with no leave requests, overtime requests or notifications.
 | `access.e2e.mjs` | sidebar per role (from `src/nav.js`), deep-link refusal, and the database boundary asked directly over the API |
 | `leave.e2e.mjs` | apply, form validation, team-lead queue, each approval stage, withdrawal, two-device IDs, the whole chain with notification, error report for a refused save |
 | `overtime.e2e.mjs` | claim, form validation, manager read-only view, team-lead approval |
+| `announcements.e2e.mjs` | post and notify, delete (stored, and survives a reload), who is offered delete, a refused delete, notification read-state |
+| `mobile.e2e.mjs` | phone-width layout: page fits, drawer menu, manager pages, sign-out |
+| `keyboard.e2e.mjs` | sidebar from the keyboard, named menu and notification buttons |
 
 Not covered: first-time sign-up and onboarding, password reset (needs the
 email service), profile editing, the manager's employee actions, documents,
@@ -81,7 +84,7 @@ training, announcements, push and Slack notifications, realtime updates.
 
 ## Defects this suite found
 
-All six were present when the suite was first run and passed every other
+All eight were present when the suite was first run and passed every other
 gate. Each now has a test that fails if it comes back.
 
 **Approvals, rejections and withdrawals were not saved.** `app.jsx` saved
@@ -111,6 +114,17 @@ showed it. The migration now converts the column in place.
 `client_errors`, but only the banner text: not which table, and not whether
 the database refused the write or the connection dropped. `failSync` in
 `app.jsx` now files the table and the database's own code and message.
+
+**Deleting an announcement never reached the database.** The app compared its
+in-memory list with the last saved copy and pushed the difference, and a row
+that is no longer in the list is not a difference that mechanism could send.
+The announcement left the screen and came back on the next load. Announcements
+are now written when the user acts, and removed from the screen only after the
+database confirms.
+
+**Team leads were offered a delete button the database refuses.** Posting and
+deleting an announcement are separate permissions (`ann_insert_staff`,
+`ann_delete_mgr`) and the page used one flag for both.
 
 **Logout could hang.** It awaited `navigator.serviceWorker.ready`, which never
 settles when no service worker registers. Fixed by `serviceWorkerReady`, which
