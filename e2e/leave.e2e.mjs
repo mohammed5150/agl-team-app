@@ -167,3 +167,32 @@ test("leave travels employee -> team lead -> manager and the employee sees it ap
   await openNav(page, "Leave");
   await expect(requestCard(page, reason).getByText(STATUS_LABELS.approved, { exact: true })).toBeVisible();
 });
+
+// A save the database refuses must leave a record a manager can read, with the
+// table and the database's reason. The banner alone is seen by one person for
+// six seconds, and the approval defect ran with nothing on file.
+test("a refused save is reported with the table and the reason", async ({ page }) => {
+  const reason = "E2E leave: decided elsewhere first";
+  waiting(reason, "pending");
+
+  await signIn(page, "teamlead");
+  await openNav(page, "Approvals");
+  const card = requestCard(page, reason);
+  await card.getByRole("button", { name: "Take Action" }).click();
+
+  // While the team lead has it open, the request is settled by someone else.
+  // The team lead's screen still offers Approve, but the database will no
+  // longer accept a change to this row from them.
+  sql(`update public.leave_requests set status = 'approved' where reason = '${reason}';`);
+  await card.getByRole("button", { name: "Approve" }).click();
+
+  await expect(page.getByText("Couldn't save leave request changes")).toBeVisible();
+  const reported = () => sql(
+    "select message from public.client_errors where kind = 'sync' order by occurred_at desc limit 1;"
+  ).trim();
+  await expect.poll(reported).toContain("[leave_requests]");
+  expect(reported()).toContain("Couldn't save leave request changes");
+  // Exactly one report: the detailed one, not a second generic copy.
+  expect(sql("select count(*) from public.client_errors where kind = 'sync';").trim()).toBe("1");
+  expect(statusOf(reason)).toBe("approved");
+});
