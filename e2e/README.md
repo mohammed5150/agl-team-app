@@ -20,8 +20,8 @@ in `.github/workflows/ci.yml`, on Linux only.
 `app.jsx` owns state, routing and the Supabase sync, and no unit test mounts
 it. `scripts/smoke.mjs` proves the app comes up and deliberately stops there.
 Nothing checked that a user could actually sign in, apply for leave, or have
-it approved. This suite does, and on its first run it found two defects that
-every other gate had passed (see "Known defects").
+it approved. This suite does, and on its first run it found five defects that
+every other gate had passed (see "Defects this suite found").
 
 ## It cannot touch production
 
@@ -74,41 +74,48 @@ Every test starts with no leave requests, overtime requests or notifications.
 |---|---|
 | `auth.e2e.mjs` | sign-in per role, refusal of an unapproved address, wrong password, sign-out |
 | `access.e2e.mjs` | sidebar per role (from `src/nav.js`), deep-link refusal, and the database boundary asked directly over the API |
-| `leave.e2e.mjs` | apply, form validation, team-lead queue, approval stages, withdrawal |
+| `leave.e2e.mjs` | apply, form validation, team-lead queue, each approval stage, withdrawal, two-device IDs, the whole chain with notification |
 | `overtime.e2e.mjs` | claim, form validation, manager read-only view, team-lead approval |
 
 Not covered: first-time sign-up and onboarding, password reset (needs the
 email service), profile editing, the manager's employee actions, documents,
 training, announcements, push and Slack notifications, realtime updates.
 
-## Known defects
+## Defects this suite found
 
-Tests named `DEFECT n: …` describe the **correct** behaviour and are marked
-`test.fail()`. They are reported as expected failures today. When a defect is
-fixed its tests start passing, which Playwright reports as a failure; that is
-the signal to delete the `test.fail` marker. Do not delete the tests.
+All five were present when the suite was first run and passed every other
+gate. Each now has a test that fails if it comes back.
 
-**Defect 1. Approvals, rejections and withdrawals are not saved.**
-`app.jsx` saves changed requests with `upsert` (`INSERT … ON CONFLICT DO
-UPDATE`). Postgres checks the INSERT policy on an upsert before it looks for
-a conflict, and `lr_insert_self` / `ot_insert_self` admit only the requester's
-own row with `status = 'pending'`. A team lead's approval, a manager's
-approval and an employee's withdrawal are all refused with `new row violates
-row-level security policy`. The screen shows the new status until the page is
-reloaded. Reproduced on the local database; production carries the same two
-INSERT policies.
+**Approvals, rejections and withdrawals were not saved.** `app.jsx` saved
+changed requests with `upsert` (`INSERT … ON CONFLICT DO UPDATE`). Postgres
+checks the INSERT policy on an upsert before it looks for a conflict, and
+`lr_insert_self` / `ot_insert_self` admit only the requester's own row with
+`status = 'pending'`, so every such change was refused. The screen showed the
+new status until the page was reloaded. Fixed by `saveRows` in
+`src/supabasePortal.js`, which inserts new rows and updates changed ones; the
+policies were correct and are unchanged.
 
-**Defect 2. Request IDs can collide.** `LR-005`, `OT-001`, … come from a
-counter in the browser's `localStorage` (starting at 5 and 1), not from the
-database. A browser that has not used the portal before issues the same ID
-again. For the same employee the second request overwrites the first while it
-is still pending; for a different employee the save is refused.
+**Request IDs collided.** `LR-005`, `OT-001`, … came from a counter in the
+browser's `localStorage`, so a browser new to the portal reissued an ID
+already in use. Fixed by `newRecordId` in `src/helpers.js`.
+
+**The sidebar printed icon names** (`grid`, `users`, …) as text instead of
+drawing the icons.
+
+**Notifications could not be saved on a fresh database.** `supabase_schema.sql`
+creates `notifications.id` as `bigserial`; `supabase_notifications.sql` meant
+to make it `text` but used `create table if not exists`, which does nothing
+to a table that already exists. The app's `NF-…` ids were refused. Production
+had been converted by hand, so only a database built from the migrations
+showed it. The migration now converts the column in place.
+
+**Logout could hang.** It awaited `navigator.serviceWorker.ready`, which never
+settles when no service worker registers. Fixed by `serviceWorkerReady`, which
+gives up after two seconds.
 
 ## Two things the test browser does differently
 
 - **Realtime is not connected.** The websocket is held open and never
   answered, so the app's live refresh is not exercised.
-- **Push is reported as unsupported.** With the service worker blocked,
-  `navigator.serviceWorker.ready` never resolves, and the app's logout awaits
-  it before signing out. Outside the tests this means logout would hang in any
-  browser where the service worker fails to register.
+- **The service worker never registers**, so push is not exercised and each
+  sign-out waits the full two seconds described above.

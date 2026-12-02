@@ -56,9 +56,8 @@ test("a manager can see a claim but is given nothing to act on", async ({ page }
   await expect(page.getByRole("button", { name: "Take Action" })).toHaveCount(0);
 });
 
-// KNOWN DEFECT 1 (see leave.e2e.mjs and e2e/README.md): the approval is sent
-// as an upsert, which ot_insert_self refuses, so it is never saved.
-test.fail("DEFECT 1: a team lead's overtime approval is saved", async ({ page }) => {
+// Was broken for the same reason as leave approvals (see leave.e2e.mjs).
+test("a team lead's overtime approval is saved", async ({ page }) => {
   const reason = "E2E overtime: team lead approves";
   waiting(reason);
 

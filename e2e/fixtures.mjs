@@ -75,13 +75,6 @@ export const test = base.extend({
       ws.onMessage(() => {});
     });
 
-    // Blocking the service worker (playwright.config.mjs) means
-    // navigator.serviceWorker.ready never resolves, and the app's logout
-    // awaits it to unsubscribe from push before signing out. Removing
-    // PushManager makes the app treat push as unsupported, which is the
-    // branch a browser without push takes, and logout proceeds.
-    await context.addInitScript(() => { delete window.PushManager; });
-
     await use(context);
   },
 });
@@ -107,7 +100,14 @@ export async function openNav(page, label) {
     .click();
 }
 
-/** Sign out through the header button and wait for the login form. */
+/**
+ * Sign out through the header button and wait for the login form.
+ *
+ * Takes about two seconds here: the service worker is blocked, so the app's
+ * bounded wait for it (serviceWorkerReady in src/supabasePortal.js) runs to
+ * its limit before logout continues. Before that bound existed, logout never
+ * finished in this browser at all.
+ */
 export async function signOut(page) {
   await page.getByRole("button", { name: "Logout", exact: true }).click();
   await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();

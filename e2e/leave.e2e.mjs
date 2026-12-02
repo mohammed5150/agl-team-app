@@ -5,7 +5,7 @@
 // a failure names the stage that broke instead of everything after it.
 
 import {
-  test, expect, signIn, openNav, requestCard, isoDate, USERS,
+  test, expect, signIn, signOut, openNav, requestCard, isoDate, USERS,
 } from "./fixtures.mjs";
 import { STATUS_LABELS } from "./lib/app-source.mjs";
 import { sql } from "./lib/stack.mjs";
@@ -13,6 +13,9 @@ import { insertRequest } from "./lib/seed.mjs";
 
 const statusOf = reason =>
   sql(`select status from public.leave_requests where reason = '${reason}';`).trim();
+const notified = (empId, type) => Number(sql(
+  `select count(*) from public.notifications where to_user = '${empId}' and type = '${type}';`
+).trim());
 const rowCount = () => Number(sql("select count(*) from public.leave_requests;").trim());
 
 // A request as it sits in the database, waiting at the given stage.
@@ -66,20 +69,14 @@ test("the team lead is offered a pending request to act on", async ({ page }) =>
 });
 
 // ---------------------------------------------------------------------------
-// KNOWN DEFECTS. Each test below states the CORRECT behaviour and is marked
-// test.fail(), so the suite reports it as "expected failure" today and turns
-// RED the moment the defect is fixed, which is the prompt to remove the marker.
-// See e2e/README.md, "Known defects".
-//
-// Defect 1: the app saves every change with upsert (INSERT ... ON CONFLICT DO
-// UPDATE). Postgres applies the INSERT policy to an upsert before it looks for
-// a conflict, and lr_insert_self only admits the requester's own row with
-// status 'pending'. So an approval, a rejection or a withdrawal is refused
-// with "new row violates row-level security policy" and never saved. The
-// screen shows the new status until the next reload.
+// The stages below were all broken when this suite was first written: the app
+// sent every change as an upsert, which the INSERT policy refuses for anything
+// but the requester's own pending row. Fixed by saveRows in
+// src/supabasePortal.js. A statement that RLS quietly filters would also look
+// like a save on screen, which is why each test reads the row back.
 // ---------------------------------------------------------------------------
 
-test.fail("DEFECT 1: a team lead's approval is saved", async ({ page }) => {
+test("a team lead's approval is saved", async ({ page }) => {
   const reason = "E2E leave: team lead approves";
   waiting(reason, "pending");
 
@@ -93,7 +90,7 @@ test.fail("DEFECT 1: a team lead's approval is saved", async ({ page }) => {
   await expect.poll(() => statusOf(reason), { timeout: 6_000 }).toBe("tl_approved");
 });
 
-test.fail("DEFECT 1: a manager's final approval is saved", async ({ page }) => {
+test("a manager's final approval is saved", async ({ page }) => {
   const reason = "E2E leave: manager approves";
   waiting(reason, "tl_approved", { tl_comment: "Cover arranged", tl_name: USERS.teamlead.name });
 
@@ -106,7 +103,7 @@ test.fail("DEFECT 1: a manager's final approval is saved", async ({ page }) => {
   await expect.poll(() => statusOf(reason), { timeout: 6_000 }).toBe("approved");
 });
 
-test.fail("DEFECT 1: an employee's withdrawal is saved", async ({ page }) => {
+test("an employee's withdrawal is saved", async ({ page }) => {
   const reason = "E2E leave: withdrawn before review";
   waiting(reason, "pending");
 
@@ -117,12 +114,11 @@ test.fail("DEFECT 1: an employee's withdrawal is saved", async ({ page }) => {
   await expect.poll(() => statusOf(reason), { timeout: 6_000 }).toBe("withdrawn");
 });
 
-// Defect 2: request IDs (LR-005, LR-006, ...) come from a counter kept in the
-// browser's localStorage, starting at 5, not from the database. A browser that
-// has never been used for the portal therefore issues LR-005 again. For the
-// same employee the second request silently overwrites the first.
+// Request ids once came from a counter in the browser's localStorage, so a
+// device that had never opened the portal reissued one already in use and the
+// second request overwrote the first. See newRecordId in src/helpers.js.
 
-test.fail("DEFECT 2: requests made from two browsers are both kept", async ({ page }) => {
+test("requests made from two browsers are both kept", async ({ page }) => {
   await signIn(page, "employee");
   await applyForLeave(page, { from: 30, to: 31, reason: "E2E leave: from the first device" });
   await expect.poll(rowCount).toBe(1);
@@ -133,4 +129,41 @@ test.fail("DEFECT 2: requests made from two browsers are both kept", async ({ pa
   await applyForLeave(page, { from: 50, to: 51, reason: "E2E leave: from the second device" });
 
   await expect.poll(rowCount, { timeout: 6_000 }).toBe(2);
+});
+
+test("leave travels employee -> team lead -> manager and the employee sees it approved", async ({ page }) => {
+  const reason = "E2E leave: the whole chain";
+
+  await signIn(page, "employee");
+  await applyForLeave(page, { from: 40, to: 41, reason });
+  await expect.poll(() => statusOf(reason)).toBe("pending");
+  await signOut(page);
+
+  await signIn(page, "teamlead");
+  await openNav(page, "Approvals");
+  let card = requestCard(page, reason);
+  await card.getByRole("button", { name: "Take Action" }).click();
+  await card.getByPlaceholder("Comment...").fill("Cover arranged");
+  await card.getByRole("button", { name: "Approve" }).click();
+  await expect.poll(() => statusOf(reason)).toBe("tl_approved");
+  // ...and the manager is told it is now waiting for them.
+  await expect.poll(() => notified(USERS.manager.id, "new_request")).toBe(1);
+  await signOut(page);
+
+  await signIn(page, "manager");
+  await openNav(page, "Approvals");
+  card = requestCard(page, reason);
+  // The team lead's comment travelled with the request.
+  await expect(card.getByText("Cover arranged")).toBeVisible();
+  await card.getByRole("button", { name: "Take Action" }).click();
+  await card.getByRole("button", { name: "Approve" }).click();
+  await expect.poll(() => statusOf(reason)).toBe("approved");
+  // The requester is told by a notification row addressed to them. It is
+  // written separately from the request, so wait for it before signing out.
+  await expect.poll(() => notified(USERS.employee.id, "approved")).toBe(1);
+  await signOut(page);
+
+  await signIn(page, "employee");
+  await openNav(page, "Leave");
+  await expect(requestCard(page, reason).getByText(STATUS_LABELS.approved, { exact: true })).toBeVisible();
 });
