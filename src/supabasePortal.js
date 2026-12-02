@@ -60,9 +60,26 @@ export async function subscribePush(empId) {
   return { ok: true };
 }
 
+/**
+ * navigator.serviceWorker.ready never settles when no service worker ever
+ * registers (registration failed, blocked by policy, some private modes).
+ * Anything awaiting it then hangs forever, and logout awaits unsubscribePush.
+ * Resolves to the registration, or null once `ms` has passed.
+ */
+export function serviceWorkerReady(ms = 2000, nav = typeof navigator !== "undefined" ? navigator : null) {
+  if (!nav || !nav.serviceWorker) return Promise.resolve(null);
+  return Promise.race([
+    Promise.resolve(nav.serviceWorker.ready).catch(() => null),
+    new Promise(resolve => setTimeout(() => resolve(null), ms)),
+  ]);
+}
+
 export async function unsubscribePush() {
   if (!pushSupported || !supa) return;
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await serviceWorkerReady();
+  // No active service worker means this browser cannot hold a push
+  // subscription either, so there is nothing to remove.
+  if (!reg) return;
   const sub = await reg.pushManager.getSubscription();
   if (!sub) return;
   const endpoint = sub.endpoint;
@@ -239,6 +256,60 @@ export function diffFieldsById(prev, next, toDb) {
     if (Object.keys(patch).length) updates.push({ id: row.id, patch });
   }
   return { updates, inserts };
+}
+
+/**
+ * Split what changed between two snapshots into rows that are new and rows
+ * that already existed. The two must reach the database differently; see
+ * saveRows.
+ */
+export function splitChanges(prev, next) {
+  const known = new Set(prev.map(r => r.id));
+  const inserts = [], updates = [];
+  for (const row of diffById(prev, next)) (known.has(row.id) ? updates : inserts).push(row);
+  return { inserts, updates };
+}
+
+/**
+ * Write the difference between two snapshots: INSERT the new rows, UPDATE the
+ * changed ones.
+ *
+ * This used to be a single upsert. Postgres applies a table's INSERT policy to
+ * an upsert BEFORE it looks for a conflict, so a row the caller may update but
+ * could not have inserted is refused outright. lr_insert_self admits only the
+ * requester's own row with status 'pending', which meant a team lead's
+ * approval, a manager's approval and an employee's own withdrawal were all
+ * rejected with "new row violates row-level security policy" and never saved.
+ * The policies are right; the statement was wrong. An UPDATE is judged by the
+ * UPDATE policy alone.
+ *
+ * An UPDATE that RLS filters out is not an error to Postgres: it succeeds and
+ * changes nothing. So each update asks for the id back, and no row returned is
+ * treated as a refusal. Without that, a refused write would look like a save.
+ *
+ * `toDb` maps an app row to its database columns and must include `id`.
+ * Returns { ok, error }. Never throws for a database refusal.
+ */
+export async function saveRows(client, table, prev, next, toDb) {
+  const { inserts, updates } = splitChanges(prev, next);
+  const jobs = [];
+  if (inserts.length) {
+    jobs.push(client.from(table).insert(inserts.map(toDb)).then(r => r.error || null));
+  }
+  for (const row of updates) {
+    const { id, ...patch } = toDb(row);
+    jobs.push(
+      client.from(table).update(patch).eq("id", id).select("id").then(r => {
+        if (r.error) return r.error;
+        if (!r.data || !r.data.length) {
+          return { code: "NOT_SAVED", message: `${table} ${id}: the change was refused or the row no longer exists` };
+        }
+        return null;
+      })
+    );
+  }
+  const errors = (await Promise.all(jobs)).filter(Boolean);
+  return errors.length ? { ok: false, error: errors[0] } : { ok: true, error: null };
 }
 
 export function diffById(prev, next) {

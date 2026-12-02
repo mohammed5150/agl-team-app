@@ -14,6 +14,8 @@ npm run ci         # lint + test + build + verify-dist + smoke  (what CI runs)
 npm run verify-dist    # PII gate over the built bundle
 npm run smoke          # open the built app in real Chromium, assert it renders
 npm run preflight      # probe the live deployment from outside
+npm run e2e:db         # local Supabase (Docker): apply migrations, seed test accounts
+npm run e2e            # build, then Playwright end-to-end tests against that stack
 ```
 
 Single test file / single case:
@@ -26,6 +28,10 @@ npx vitest run -t "rejects a leave overlap"
 `npm run smoke` needs Chromium once: `npx playwright install --with-deps chromium`
 on Linux, or `npx playwright install chromium` on Windows — `--with-deps`
 installs OS packages and only exists there.
+
+End-to-end tests live in `e2e/` and are named `*.e2e.mjs` on purpose: there is
+no vitest config, so a `*.spec.*` or `*.test.*` file there would be collected
+as a unit test. They are not part of `npm run ci`; see `e2e/README.md`.
 
 ## Architecture
 
@@ -48,7 +54,9 @@ The database is the security boundary: RLS policies plus `SECURITY DEFINER` guar
 
 When touching permissions, change both and keep them in step — every predicate in `authz.js` names the policy or trigger backing it. Roles are `employee` < `teamlead` < `manager`, ranked so "at least a team lead" is expressible without enumerating roles; `isStaff()` mirrors `public.is_staff()` in SQL.
 
-Migrations are **order-dependent** and several are marked required-before-go-live in the README (notably 9, 12, 13, 16, 19, 20). Step 19 must run last, after every view exists. Step 18 requires the application to be deployed *first*. Read a migration's header comment before reordering anything.
+Migrations are **order-dependent** and several are marked required-before-go-live in the README (notably 9, 12, 13, 16, 19, 20). Step 19 must run after every view exists. Step 18 requires the application to be deployed *first*. Steps 22 to 25 were added to make a fresh build match production and must keep their order (23 needs 22; 24 needs 23; 25 is last). Read a migration's header comment before reordering anything.
+
+**Production is the reference for the schema.** Changes made in the Supabase dashboard leave no file behind, and the repository once described a database that no longer existed. `docs/DATABASE.md` ("Checking for drift") has the comparison procedure and the three differences that are deliberately left. Write the migration file first, apply that file, and commit it in the same change.
 
 ## Gates that exist because something already shipped broken
 

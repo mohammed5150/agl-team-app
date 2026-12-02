@@ -118,6 +118,26 @@ export function reportError(report) {
   }
 }
 
+/**
+ * One line describing a write the database did not accept, for a "sync" report.
+ *
+ * The banner the user sees ("Couldn't save leave request changes") says that
+ * something failed. It was also all that was reported, which is not enough to
+ * act on: it does not say which table, or whether the database refused the
+ * write (42501), a guard trigger raised (P0001), or the row had gone. Approvals
+ * were refused for every user and the report, had one been filed, would have
+ * read exactly the same as a dropped connection.
+ *
+ * `error` is whatever supabase-js or saveRows returned: { code, message,
+ * details, hint }. Only code and message are kept. reportError scrubs email
+ * addresses from the result.
+ */
+export function describeSyncFailure(what, table, error) {
+  const code = error && error.code ? String(error.code) : "no-code";
+  const message = error && error.message ? String(error.message) : "no message from the database";
+  return `${what} [${table}] ${code}: ${message}`.slice(0, 500);
+}
+
 /** Tell the reporter which page the user is on. */
 export function setRoute(route) {
   currentRoute = typeof route === "string" ? route.slice(0, 64) : "";

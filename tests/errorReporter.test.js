@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   fingerprint, reportError, setRoute, installErrorReporting, resetReporter,
+  describeSyncFailure,
 } from "../src/errorReporter.js";
 
 /** Supabase double capturing every insert. */
@@ -243,5 +244,45 @@ describe("global handlers", () => {
 
   it("is a no-op without a target, so it is safe outside a browser", () => {
     expect(() => installErrorReporting(fakeClient(), { target: null })).not.toThrow();
+  });
+});
+
+describe("describing a refused save", () => {
+  it("names the table and carries the database's code and message", () => {
+    const line = describeSyncFailure(
+      "Couldn't save leave request changes", "leave_requests",
+      { code: "42501", message: 'new row violates row-level security policy for table "leave_requests"' }
+    );
+    expect(line).toBe(
+      "Couldn't save leave request changes [leave_requests] 42501: " +
+      'new row violates row-level security policy for table "leave_requests"'
+    );
+  });
+
+  it("tells a refusal apart from a dropped connection", () => {
+    const refused = describeSyncFailure("x", "leave_requests", { code: "42501", message: "refused" });
+    const dropped = describeSyncFailure("x", "leave_requests", { message: "Failed to fetch" });
+    expect(refused).not.toBe(dropped);
+    expect(dropped).toContain("no-code: Failed to fetch");
+  });
+
+  it("still produces a line when the error is missing altogether", () => {
+    expect(describeSyncFailure("x", "notifications", null))
+      .toBe("x [notifications] no-code: no message from the database");
+  });
+
+  it("is bounded, so one enormous database message cannot bloat the table", () => {
+    expect(describeSyncFailure("x", "t", { code: "1", message: "m".repeat(5000) }).length).toBe(500);
+  });
+
+  it("has any email address in the database's message scrubbed when filed", () => {
+    const rows = [];
+    installErrorReporting(fakeClient(rows), { target: null });
+    reportError({
+      kind: "sync",
+      message: describeSyncFailure("x", "employees", { code: "23505", message: "Key (email)=(someone@example.com) already exists" }),
+    });
+    expect(rows[0].row.message).toContain("(email)=([email])");
+    expect(rows[0].row.message).not.toContain("someone@example.com");
   });
 });

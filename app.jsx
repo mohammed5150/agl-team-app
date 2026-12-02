@@ -2,7 +2,7 @@ import { theme, defaultAttMonth } from "./src/constants.js";
 import { navItemsForRole } from "./src/nav.js";
 import { TIERS_CAP } from "./src/rating.js";
 import { INITIAL_EMPLOYEES, INITIAL_LEAVE_REQUESTS, INITIAL_ANNOUNCEMENTS, nfId, INITIAL_NOTIFICATIONS } from "./src/seedData.js";
-import { nextEmpId } from "./src/helpers.js";
+import { nextEmpId, newRecordId } from "./src/helpers.js";
 import { applyLeaveAction, newRequestRecipients } from "./src/leaveWorkflow.js";
 import { applyOvertimeAction, newOvertimeRecipients } from "./src/overtimeWorkflow.js";
 import { formatLeaveEvent, formatOvertimeEvent } from "./src/slackNotify.js";
@@ -16,8 +16,8 @@ import {
 import { canSetRatingTier, canViewAuditLog, canOffboardEmployee } from "./src/authz.js";
 import { auditFromDb } from "./src/auditLog.js";
 import { classifyPortalLoad, degradedMessage, mergeRoster, LOAD_FAILED_MESSAGE } from "./src/portalLoad.js";
-import { installErrorReporting, setRoute, reportError } from "./src/errorReporter.js";
-import { supa, subscribePush, unsubscribePush, sendPush, sendSlack, diffFieldsById, empToDb, empFromDb, lrToDb, lrFromDb, otToDb, otFromDb, annToDb, annFromDb, nfToDb, nfFromDb, diffById, pushSupported } from "./src/supabasePortal.js";
+import { installErrorReporting, setRoute, reportError, describeSyncFailure } from "./src/errorReporter.js";
+import { supa, subscribePush, unsubscribePush, sendPush, sendSlack, diffFieldsById, empToDb, empFromDb, lrToDb, lrFromDb, otToDb, otFromDb, annToDb, annFromDb, nfToDb, nfFromDb, saveRows, pushSupported } from "./src/supabasePortal.js";
 import { Logo, Bd, Bt } from "./src/uiPrimitives.jsx";
 import { LoginPage } from "./src/LoginPage.jsx";
 import { ErrorBoundary } from "./src/ErrorBoundary.jsx";
@@ -42,6 +42,10 @@ import { Ic } from "./src/components/icons.jsx";
 
 const { useState, useCallback, useEffect, useRef } = React;
 
+// Below this width the sidebar is a drawer. Matches the .hide-md breakpoint
+// in index.html.
+const MOBILE_QUERY = "(max-width: 768px)";
+
 function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [loginId, setLoginId] = useState("");
@@ -49,19 +53,39 @@ function App() {
   const [loginError, setLoginError] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [nav, setNav] = useState("dashboard");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // On a phone the sidebar is a drawer over the page, closed until asked for.
+  // It used to open at 230px beside the content on every screen, which left a
+  // 390px phone 160px of page and pushed Logout off the edge.
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(MOBILE_QUERY).matches
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobile);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia(MOBILE_QUERY);
+    const onChange = e => { setIsMobile(e.matches); setSidebarOpen(!e.matches); };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [employees, setEmployees] = useState(INITIAL_EMPLOYEES);
   const [viewEmployee, setViewEmployee] = useState(null);
   const [leaveRequests, setLeaveRequests] = useState(INITIAL_LEAVE_REQUESTS);
   const [overtimeRequests, setOvertimeRequests] = useState([]);
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
   const [announcements, setAnnouncements] = useState(INITIAL_ANNOUNCEMENTS);
-  const [nextLrId, setNextLrId] = useState(5);
-  const [nextOtId, setNextOtId] = useState(1);
-  const [nextAnnId, setNextAnnId] = useState(6);
   const [selectedMonth, setSelectedMonth] = useState(defaultAttMonth());
   const [showNotif, setShowNotif] = useState(false);
   const [syncError, setSyncError] = useState("");
+  // A write the database did not accept: show the banner, and report it with
+  // the table and the database's own reason. The ref tells the banner effect
+  // further down that this banner has already been reported in detail, so it
+  // is not filed a second time without the detail.
+  const syncDetailedRef = useRef("");
+  const failSync = useCallback((banner, table, error) => {
+    reportError({ kind: "sync", message: describeSyncFailure(banner, table, error) });
+    syncDetailedRef.current = banner;
+    setSyncError(banner);
+  }, []);
   // "Skip for now" only defers onboarding for this session; it is never persisted.
   const [onboardingSkipped, setOnboardingSkipped] = useState(false);
   // Audit entries are fetched on demand rather than with the rest of the
@@ -101,7 +125,6 @@ function App() {
   const prevEmployeesRef     = useRef([]);
   const prevLeaveRequestsRef = useRef([]);
   const prevOvertimeRef      = useRef([]);
-  const prevAnnouncementsRef = useRef([]);
   const prevNotificationsRef = useRef([]);
   const loadingRef = useRef(false);
   // Monotonic load counter. A load that was overtaken (the user signed out, or
@@ -132,9 +155,6 @@ function App() {
         const d = JSON.parse(raw);
         if (d && typeof d === "object") {
           if (Array.isArray(d.notifications)) setNotifications(d.notifications);
-          if (typeof d.nextLrId === "number") setNextLrId(d.nextLrId);
-          if (typeof d.nextOtId === "number") setNextOtId(d.nextOtId);
-          if (typeof d.nextAnnId === "number") setNextAnnId(d.nextAnnId);
         }
       }
     } catch (e) { console.warn("[portal] localStorage parse error:", e); }
@@ -233,7 +253,6 @@ function App() {
       prevEmployeesRef.current     = emps;
       prevLeaveRequestsRef.current = lrs;
       prevOvertimeRef.current      = ots;
-      prevAnnouncementsRef.current = anns;
       // Seed notifications if empty
       let nfs;
       if (!nfsR.data || nfsR.data.length === 0) {
@@ -288,7 +307,6 @@ function App() {
             const { data } = await supa.from("announcements").select("*").order("date", { ascending: false });
             if (data) {
               const fresh = data.map(annFromDb);
-              prevAnnouncementsRef.current = fresh;
               setAnnouncements(fresh);
             }
           })
@@ -413,15 +431,15 @@ function App() {
     return () => { mounted = false; subscription.unsubscribe(); };
   }, [loadPortalData]);
 
-  // Save UI-only state (notifications + counters) to localStorage
+  // Save UI-only state (notifications) to localStorage
   useEffect(() => {
     if (!hydrated.current) return;
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify({
-        notifications, nextLrId, nextOtId, nextAnnId,
+        notifications,
       }));
     } catch (e) { console.warn("[portal] localStorage save error:", e); }
-  }, [notifications, nextLrId, nextOtId, nextAnnId]);
+  }, [notifications]);
 
   // Debounced upsert: only rows that actually changed are pushed.
   // RLS policies restrict each user to writing rows they own/can manage,
@@ -447,84 +465,68 @@ function App() {
       Promise.all(writes)
         .then(rs => {
           const bad = rs.find(r => r.error);
-          if (bad) { console.error("employees write:", bad.error); setSyncError("Couldn't save employee changes"); return; }
+          if (bad) { failSync("Couldn't save employee changes", "employees", bad.error); return; }
           if (prevEmployeesRef.current === baseline) prevEmployeesRef.current = employees;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [employees]);
+  }, [employees, failSync]);
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevLeaveRequestsRef.current;
-      const changed = diffById(baseline, leaveRequests);
-      if (!changed.length) return;
       // Only advance the diff baseline once the write is known to have landed.
       // Advancing it unconditionally drops failed rows out of every future
       // diff, so a rejected write was never retried and local state silently
       // diverged from the database.
-      supa.from("leave_requests").upsert(changed.map(lrToDb))
+      //
+      // saveRows, not upsert: an approval or withdrawal sent as an upsert is
+      // refused by the INSERT policy. See saveRows in src/supabasePortal.js.
+      saveRows(supa, "leave_requests", baseline, leaveRequests, lrToDb)
         .then(r => {
-          if (r.error) { console.error("leave_requests upsert:", r.error); setSyncError("Couldn't save leave request changes"); return; }
+          if (!r.ok) { failSync("Couldn't save leave request changes", "leave_requests", r.error); return; }
           if (prevLeaveRequestsRef.current === baseline) prevLeaveRequestsRef.current = leaveRequests;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [leaveRequests]);
+  }, [leaveRequests, failSync]);
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevOvertimeRef.current;
-      const changed = diffById(baseline, overtimeRequests);
-      if (!changed.length) return;
-      supa.from("overtime_requests").upsert(changed.map(otToDb))
+      saveRows(supa, "overtime_requests", baseline, overtimeRequests, otToDb)
         .then(r => {
-          if (r.error) { console.error("overtime_requests upsert:", r.error); setSyncError("Couldn't save overtime changes"); return; }
+          if (!r.ok) { failSync("Couldn't save overtime changes", "overtime_requests", r.error); return; }
           if (prevOvertimeRef.current === baseline) prevOvertimeRef.current = overtimeRequests;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [overtimeRequests]);
+  }, [overtimeRequests, failSync]);
 
-  useEffect(() => {
-    if (!hydrated.current || !supa) return;
-    const t = setTimeout(() => {
-      const baseline = prevAnnouncementsRef.current;
-      const changed = diffById(baseline, announcements);
-      if (!changed.length) return;
-      // Only advance the diff baseline once the write is known to have landed.
-      // Advancing it unconditionally drops failed rows out of every future
-      // diff, so a rejected write was never retried and local state silently
-      // diverged from the database.
-      supa.from("announcements").upsert(changed.map(annToDb))
-        .then(r => {
-          if (r.error) { console.error("announcements upsert:", r.error); setSyncError("Couldn't save announcement changes"); return; }
-          if (prevAnnouncementsRef.current === baseline) prevAnnouncementsRef.current = announcements;
-        });
-    }, 400);
-    return () => clearTimeout(t);
-  }, [announcements]);
+  // Announcements are no longer synced from here. They are written when the
+  // user acts (addAnn / delAnn below) and shown once the database has accepted
+  // the write. The compare-and-push effect that used to sit here could not
+  // express a DELETE at all, so a deleted announcement only ever left the
+  // screen: it was still in the database and came back on the next load.
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
     const t = setTimeout(() => {
       const baseline = prevNotificationsRef.current;
-      const changed = diffById(baseline, notifications);
-      if (!changed.length) return;
       // Only advance the diff baseline once the write is known to have landed.
       // Advancing it unconditionally drops failed rows out of every future
       // diff, so a rejected write was never retried and local state silently
       // diverged from the database.
-      supa.from("notifications").upsert(changed.map(nfToDb))
+      saveRows(supa, "notifications", baseline, notifications, nfToDb)
         .then(r => {
-          if (r.error) { console.error("notifications upsert:", r.error); setSyncError("Couldn't save notification changes"); return; }
+          if (!r.ok) { failSync("Couldn't save notification changes", "notifications", r.error); return; }
           if (prevNotificationsRef.current === baseline) prevNotificationsRef.current = notifications;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [notifications]);
+  }, [notifications, failSync]);
 
   // Load the audit trail. Capped at 500 entries — enough to answer "what
   // happened recently" without pulling a table that only grows; the CSV export
@@ -597,7 +599,10 @@ function App() {
   // fault this app has, and the toast is seen by one person for six seconds.
   useEffect(() => {
     if (!syncError) return;
-    reportError({ kind: "sync", message: syncError });
+    // failSync has already filed this one, with the table and the database's
+    // own reason. Only the banners raised elsewhere are reported from here.
+    if (syncDetailedRef.current !== syncError) reportError({ kind: "sync", message: syncError });
+    syncDetailedRef.current = "";
     const t = setTimeout(() => setSyncError(""), 6000);
     return () => clearTimeout(t);
   }, [syncError]);
@@ -1003,8 +1008,7 @@ function App() {
   }, [currentUser, viewEmployee]);
 
   const submitLeave = useCallback(form => {
-    const id = `LR-${String(nextLrId).padStart(3,"0")}`;
-    setNextLrId(p => p + 1);
+    const id = newRecordId("LR");
     setLeaveRequests(p => [{
       id, empId:currentUser.id, empName:currentUser.name, section:currentUser.section || "",
       type:form.type, startDate:form.startDate, endDate:form.endDate, days:form.days, reason:form.reason,
@@ -1036,7 +1040,7 @@ function App() {
       empName: currentUser.name, type: form.type,
       startDate: form.startDate, endDate: form.endDate, days: form.days,
     }));
-  }, [currentUser, nextLrId, employees]);
+  }, [currentUser, employees]);
 
   const leaveAction = useCallback((rid, action, comment) => {
     const managerIds = employees.filter(e => e.role === "manager").map(e => e.id);
@@ -1063,8 +1067,7 @@ function App() {
   }, [currentUser, employees, leaveRequests]);
 
   const submitOvertime = useCallback(form => {
-    const id = `OT-${String(nextOtId).padStart(3,"0")}`;
-    setNextOtId(p => p + 1);
+    const id = newRecordId("OT");
     setOvertimeRequests(p => [{
       id, empId:currentUser.id, empName:currentUser.name, section:currentUser.section || "",
       workDate:form.workDate, hours:form.hours, reason:form.reason,
@@ -1093,7 +1096,7 @@ function App() {
     sendSlack(formatOvertimeEvent("submitted", {
       empName: currentUser.name, hours: form.hours, workDate: form.workDate,
     }));
-  }, [currentUser, nextOtId, employees]);
+  }, [currentUser, employees]);
 
   const overtimeAction = useCallback((rid, action, comment) => {
     const req = overtimeRequests.find(r => r.id === rid);
@@ -1160,39 +1163,92 @@ function App() {
     if (viewEmployee?.id === eid) setViewEmployee(p => ({ ...p, documents:(p.documents||[]).filter(d => d.id !== did) }));
   }, [currentUser, viewEmployee]);
 
-  const addAnn = useCallback(a => {
-    const id = `ANN-${String(nextAnnId).padStart(3,"0")}`;
-    setNextAnnId(p => p + 1);
+  // ---------------------------------------------------------------------
+  // Direct saves. The change goes to the database first; the screen is
+  // updated from the result. A refusal leaves the screen as it was and is
+  // reported with its cause (failSync), instead of showing a change that was
+  // never stored.
+  // ---------------------------------------------------------------------
+
+  // Keep the notifications diff baseline in step with a change that has
+  // ALREADY been stored, so the remaining compare-and-push effect does not
+  // send it a second time. The same change is applied to the baseline rather
+  // than replacing it: replacing it would also mark as stored any
+  // notification another handler added a moment ago and has not sent yet.
+  const notifsStored = useCallback(change => {
+    prevNotificationsRef.current = change(prevNotificationsRef.current);
+    setNotifications(change);
+  }, []);
+
+  const addAnn = useCallback(async a => {
+    if (!supa) { setSyncError("Backend unavailable — the announcement was not posted"); return { ok: false }; }
+    const now = new Date().toISOString();
     const newAnn = {
-      id, title:a.title, message:a.message, priority:a.priority,
-      pinned:a.pinned || false, date:new Date().toISOString(),
+      id: newRecordId("ANN"), title:a.title, message:a.message, priority:a.priority,
+      pinned:a.pinned || false, date:now,
       by:currentUser.name, target:a.target || "all"
     };
+    const saved = await supa.from("announcements").insert(annToDb(newAnn));
+    if (saved.error) {
+      failSync("Couldn't post the announcement", "announcements", saved.error);
+      return { ok: false };
+    }
     setAnnouncements(p => [newAnn, ...p]);
-    // Notify all targeted employees
+
+    // Notify all targeted employees. The announcement itself is stored by
+    // now, so a failure here is reported but does not undo it.
     const targets = a.target === "all"
       ? employees.map(e => e.id)
       : employees.filter(e => e.section === a.target).map(e => e.id);
-    setNotifications(p => [
-      ...targets.map((eid) => ({ id: nfId(), to:eid, type:"announcement",
-        message:`${a.title}`, read:false, date:new Date().toISOString(), annId:id
-      })),
-      ...p
-    ]);
-  }, [nextAnnId, currentUser, employees]);
+    if (!targets.length) return { ok: true };
+    const notes = targets.map(eid => ({
+      id: nfId(), to:eid, type:"announcement", message:`${a.title}`, read:false, date:now, annId:newAnn.id
+    }));
+    const told = await supa.from("notifications").insert(notes.map(nfToDb));
+    if (told.error) {
+      failSync("Announcement posted, but the team could not be notified", "notifications", told.error);
+      return { ok: true };
+    }
+    notifsStored(p => [...notes, ...p]);
+    return { ok: true };
+  }, [currentUser, employees, failSync, notifsStored]);
 
-  const delAnn = useCallback(id => {
+  const delAnn = useCallback(async id => {
+    if (!supa) { setSyncError("Backend unavailable — the announcement was not deleted"); return { ok: false }; }
+    // .select() asks for the deleted row back. A DELETE that RLS filters out
+    // is not an error to Postgres, it simply removes nothing; no row returned
+    // is how a refusal is told apart from a success.
+    const res = await supa.from("announcements").delete().eq("id", id).select("id");
+    if (res.error || !res.data || !res.data.length) {
+      failSync("Couldn't delete the announcement", "announcements",
+        res.error || { code: "NOT_SAVED", message: `announcements ${id}: the delete was refused or the row no longer exists` });
+      return { ok: false };
+    }
     setAnnouncements(p => p.filter(a => a.id !== id));
-  }, []);
+    return { ok: true };
+  }, [failSync]);
 
-  const markNotifRead = useCallback(nid => {
-    setNotifications(p => p.map(n => n.id === nid ? { ...n, read:true } : n));
-  }, []);
+  const markNotifRead = useCallback(async nid => {
+    if (!supa) return;
+    const res = await supa.from("notifications").update({ read: true }).eq("id", nid).select("id");
+    if (res.error || !res.data || !res.data.length) {
+      failSync("Couldn't mark the notification as read", "notifications",
+        res.error || { code: "NOT_SAVED", message: `notifications ${nid}: the update was refused or the row no longer exists` });
+      return;
+    }
+    notifsStored(p => p.map(n => n.id === nid ? { ...n, read:true } : n));
+  }, [failSync, notifsStored]);
 
-  const markAllRead = useCallback(() => {
-    if (!currentUser) return;
-    setNotifications(p => p.map(n => n.to === currentUser.id ? { ...n, read:true } : n));
-  }, [currentUser]);
+  const markAllRead = useCallback(async () => {
+    if (!currentUser || !supa) return;
+    const me = currentUser.id;
+    const res = await supa.from("notifications").update({ read: true }).eq("to_user", me).eq("read", false);
+    if (res.error) {
+      failSync("Couldn't mark notifications as read", "notifications", res.error);
+      return;
+    }
+    notifsStored(p => p.map(n => n.to === me ? { ...n, read:true } : n));
+  }, [currentUser, failSync, notifsStored]);
 
   const mn = currentUser ? notifications.filter(n => n.to === currentUser.id && !n.read) : [];
   const myNotifs = currentUser ? notifications.filter(n => n.to === currentUser.id) : [];
@@ -1324,7 +1380,19 @@ function App() {
   return (
     <div style={{ display:"flex", minHeight:"100vh", background:theme.bg }}>
       {/* SIDEBAR */}
-      <nav aria-label="Main navigation" style={{
+      {isMobile && sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)} aria-hidden="true" style={{
+          position:"fixed", inset:0, background:"rgba(0,0,0,0.55)", zIndex:40
+        }} />
+      )}
+      <nav aria-label="Main navigation" style={isMobile ? {
+        position:"fixed", top:0, bottom:0, left:0, zIndex:50, width:260, maxWidth:"82vw",
+        transform: sidebarOpen ? "translateX(0)" : "translateX(-100%)",
+        visibility: sidebarOpen ? "visible" : "hidden",
+        transition:"transform 0.25s ease, visibility 0.25s",
+        background:"rgb(13,31,48)", borderRight:`1px solid ${theme.bd}`,
+        display:"flex", flexDirection:"column", overflow:"hidden"
+      } : {
         width: sidebarOpen ? 230 : 56, transition:"width 0.3s",
         background:"rgba(13,31,48,0.95)", borderRight:`1px solid ${theme.bd}`,
         display:"flex", flexDirection:"column", overflow:"hidden", flexShrink:0
@@ -1348,8 +1416,14 @@ function App() {
             const isA = nav === it.key;
             const bd2 = it.key === "approvals" && pc > 0;
             return (
-              <div key={it.key} onClick={() => { setNav(it.key); setViewEmployee(null); setShowNotif(false); }}
+              <button type="button" key={it.key} aria-current={isA ? "page" : undefined}
+                title={sidebarOpen ? undefined : it.label} aria-label={it.label}
+                onClick={() => {
+                  setNav(it.key); setViewEmployee(null); setShowNotif(false);
+                  if (isMobile) setSidebarOpen(false);
+                }}
                 style={{
+                  width:"100%", border:"none", fontFamily:"inherit", textAlign:"left", minHeight:40,
                   display:"flex", alignItems:"center", gap:8,
                   padding: sidebarOpen ? "9px 12px" : "9px 0",
                   justifyContent: sidebarOpen ? "flex-start" : "center",
@@ -1357,7 +1431,7 @@ function App() {
                   background: isA ? "rgba(232,112,42,0.12)" : "transparent",
                   color: isA ? theme.or : theme.td, fontSize:13, position:"relative"
                 }}>
-                <span style={{ fontSize:16 }}>{it.icon}</span>
+                <Ic name={it.icon} size={16} />
                 {sidebarOpen && <span style={{ fontWeight: isA ? 700 : 400, fontSize:12 }}>{it.label}</span>}
                 {bd2 && <span style={{
                   position:"absolute", top:3, right: sidebarOpen ? 8 : 0,
@@ -1365,7 +1439,7 @@ function App() {
                   background:theme.rd, color:"#fff", fontSize:8, fontWeight:800,
                   display:"flex", alignItems:"center", justifyContent:"center"
                 }}>{pc}</span>}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -1393,19 +1467,31 @@ function App() {
         <div style={{
           height:52, background:"rgba(13,31,48,0.9)",
           borderBottom:`1px solid ${theme.bd}`,
-          display:"flex", alignItems:"center", justifyContent:"space-between", padding:"0 20px",
+          display:"flex", alignItems:"center", justifyContent:"space-between",
+          padding: isMobile ? "0 12px" : "0 20px", gap:8,
           position:"sticky", top:0, zIndex:10
         }}>
           <div style={{ display:"flex", alignItems:"center", gap:12 }}>
-            <button onClick={() => setSidebarOpen(!sidebarOpen)} style={{
-              background:"none", border:"none", color:theme.td, cursor:"pointer", fontSize:18
-            }}><Ic name="menu" size={18} /></button>
+            <button type="button" onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label={sidebarOpen ? "Close menu" : "Open menu"} aria-expanded={sidebarOpen}
+              style={{
+                background:"none", border:"none", color:theme.ts, cursor:"pointer", fontSize:18,
+                width:44, height:44, marginLeft:-12, flexShrink:0,
+                display:"flex", alignItems:"center", justifyContent:"center"
+              }}><Ic name="menu" size={18} /></button>
             <h1 style={{ color:theme.tx, fontSize:16, fontWeight:700, margin:0 }}>
               {viewEmployee ? viewEmployee.name : (ni.find(n => n.key === nav)?.label || "")}
             </h1>
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:10, position:"relative" }}>
-            <div onClick={() => setShowNotif(!showNotif)} style={{ position:"relative", cursor:"pointer", padding:4 }}>
+            <button type="button" onClick={() => setShowNotif(!showNotif)}
+              aria-label={mn.length > 0 ? `Notifications, ${mn.length} unread` : "Notifications"}
+              aria-expanded={showNotif}
+              style={{
+                position:"relative", cursor:"pointer", background:"none", border:"none", color:"inherit",
+                width:44, height:44, flexShrink:0,
+                display:"flex", alignItems:"center", justifyContent:"center"
+              }}>
               <Ic name="bell" size={18} />
               {mn.length > 0 && (
                 <span style={{
@@ -1414,7 +1500,7 @@ function App() {
                   display:"flex", alignItems:"center", justifyContent:"center"
                 }}>{mn.length}</span>
               )}
-            </div>
+            </button>
             {showNotif && (
               <NotifPanel
                 notifs={myNotifs}
@@ -1424,7 +1510,9 @@ function App() {
                 onGoTo={(key) => { setNav(key); setViewEmployee(null); setShowNotif(false); }}
               />
             )}
-            <Bd text={rb.l} color={rb.c} />
+            {/* The role is already shown under the name in the menu; on a phone
+                the header has no room to repeat it. */}
+            {!isMobile && <Bd text={rb.l} color={rb.c} />}
             <button onClick={logout} style={{
               background:theme.card, border:`1px solid ${theme.bd}`, borderRadius:8,
               color:theme.ts, padding:"5px 12px", fontSize:11, cursor:"pointer", fontWeight:600
@@ -1433,7 +1521,7 @@ function App() {
         </div>
 
         <div style={{
-          flex:1, padding:20, overflowY:"auto",
+          flex:1, padding: isMobile ? 14 : 20, overflowY:"auto", minWidth:0,
           background:"radial-gradient(ellipse at 50% 0%,rgba(21,66,95,0.08) 0%,transparent 50%)"
         }}>
           {viewEmployee ? (

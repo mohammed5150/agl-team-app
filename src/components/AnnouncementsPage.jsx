@@ -1,5 +1,6 @@
 import { SECTIONS, ANN_PRIORITIES, theme } from "../constants.js";
 import { fmtDt } from "../helpers.js";
+import { canPostAnnouncement, canDeleteAnnouncement } from "../authz.js";
 import { ib, Bd, Bt, Sec, Modal, Empty } from "../uiPrimitives.jsx";
 import { Ic } from "./icons.jsx";
 
@@ -10,7 +11,11 @@ const { useState } = React;
    ============================================================ */
 
 export function AnnPg({ user, announcements, onAdd, onDel }) {
-  const canCompose = user.role === "manager" || user.role === "teamlead";
+  // Two different capabilities, backed by two different policies. They used
+  // to be one flag, so a team lead was shown a delete button that the
+  // database (ann_delete_mgr) refuses.
+  const canCompose = canPostAnnouncement(user);
+  const canDel = canDeleteAnnouncement(user);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title:"", message:"", priority:"info", pinned:false, target:"all" });
   const [er, setEr] = useState("");
@@ -109,13 +114,13 @@ export function AnnPg({ user, announcements, onAdd, onDel }) {
 
       {pinned.length > 0 && (
         <Sec title="Pinned" icon={<Ic name="pin" size={15} />}>
-          {pinned.map(a => <AnnCard key={a.id} a={a} canDel={canCompose} onDel={onDel} />)}
+          {pinned.map(a => <AnnCard key={a.id} a={a} canDel={canDel} onDel={onDel} />)}
         </Sec>
       )}
 
       {regular.length > 0
         ? <Sec title="Recent" icon={<Ic name="megaphone" size={15} />}>
-            {regular.map(a => <AnnCard key={a.id} a={a} canDel={canCompose} onDel={onDel} />)}
+            {regular.map(a => <AnnCard key={a.id} a={a} canDel={canDel} onDel={onDel} />)}
           </Sec>
         : pinned.length === 0 && <Empty text="No announcements" />}
     </div>

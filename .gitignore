@@ -29,3 +29,7 @@ scratchpad_out/
 
 # Team data with personal email addresses (see supabase_team_onboarding_data.example.sql).
 *.local.sql
+
+# Playwright end-to-end output (npm run e2e)
+test-results/
+playwright-report/

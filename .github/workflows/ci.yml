@@ -54,3 +54,39 @@ jobs:
         run: npx playwright install chromium
       - name: Smoke test the built app in a browser
         run: npm run smoke
+
+  # The built bundle, driven in a real browser against a local Supabase stack
+  # built from this repository's migrations. Linux only: it needs Docker, which
+  # the Windows runner does not provide for Linux images. See e2e/README.md.
+  #
+  # A separate job, not a step above, so that a slow image pull or an
+  # end-to-end failure never hides the result of lint, unit tests and smoke.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Reads the repository and nothing else. Uploading the failure artifact
+    # uses the run's own artifact service, not the GITHUB_TOKEN scopes below.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          cache: "npm"
+      - name: Install
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Start local Supabase, apply migrations, seed test accounts
+        run: npm run e2e:db
+      - name: End-to-end tests (production bundle, demo UI off)
+        run: SHOW_DEMO_LOGIN=false npm run e2e
+      - name: Keep traces and screenshots from a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
