@@ -33,8 +33,16 @@ revoke execute on function public.revoke_team_login(text) from public, anon, aut
 -- ---------------------------------------------------------------
 -- b. Backup snapshot: primary key + explicit deny policy.
 -- ---------------------------------------------------------------
+-- The snapshot table exists only in production (it was a one-off copy taken
+-- before the roster import). On a database built from these migrations there
+-- is nothing to protect, and this step used to stop the whole file with
+--   relation "backup.employees_backup_20260808" does not exist
+-- which is why the file could never be applied to a fresh project.
 do $$
 begin
+  if to_regclass('backup.employees_backup_20260808') is null then
+    return;
+  end if;
   if not exists (
     select 1 from pg_constraint c
     join pg_class t on t.oid = c.conrelid
@@ -43,20 +51,23 @@ begin
       and t.relname = 'employees_backup_20260808'
       and c.contype = 'p'
   ) then
-    alter table backup.employees_backup_20260808 add primary key (id);
+    execute 'alter table backup.employees_backup_20260808 add primary key (id)';
   end if;
 end $$;
 
 do $$
 begin
+  if to_regclass('backup.employees_backup_20260808') is null then
+    return;
+  end if;
   if not exists (
     select 1 from pg_policies
     where schemaname = 'backup'
       and tablename  = 'employees_backup_20260808'
       and policyname = 'backup_no_end_user_access'
   ) then
-    create policy backup_no_end_user_access on backup.employees_backup_20260808
-      for select using (false);
+    execute 'create policy backup_no_end_user_access on backup.employees_backup_20260808 '
+         || 'for select using (false)';
   end if;
 end $$;
 

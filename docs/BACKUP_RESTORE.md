@@ -57,6 +57,7 @@ round.
 - `push_subscriptions`, `approved_team_logins`
 - `audit_log`, `profile_unlock_audit`
 - `client_errors`
+- `studio_pages`
 
 The list is checked against the `create table` statements in `supabase_*.sql`
 by `tests/backup.test.js`, so a table added by a future migration fails the
@@ -69,6 +70,7 @@ found it.
 
 | Not backed up | Where it actually lives | Recovery |
 |---|---|---|
+| `employee_directory` | A copy of six columns of `employees`, kept by the `sync_employee_directory` trigger | Restoring `employees` refills it. Listed as `DERIVED_TABLES` in the backup script. |
 | Supabase Auth users and password hashes | `auth.users`, not reachable through PostgREST | Members sign in with their Team Mail ID and set a new password through the normal flow. Nothing to restore. |
 | Schema, RLS policies, triggers, functions | The `supabase_*.sql` files **in this repository** | Re-apply them in order (README, "Database migrations"). Git is their backup. |
 | Uploaded files | Nowhere — the portal stores document *metadata* only, not file contents | Nothing to restore today. Revisit if Supabase Storage is ever adopted. |

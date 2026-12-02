@@ -96,6 +96,30 @@ supabase_*.sql        database migrations (apply in numerical / dependency order
     back to the anon key, matched that policy, and then failed on
     `permission denied for function current_emp_id` instead of quietly
     returning nothing and showing the login screen
+22. `supabase_advisor_remediation.sql` — replaces the `SECURITY DEFINER`
+    `employee_directory` view with an RLS-protected table kept in step by a
+    trigger, and merges the separate UPDATE policies on `employees`,
+    `leave_requests` and `overtime_requests` into one per table. Applied to
+    production on 2026-08-13 from the dashboard and recorded here afterwards
+23. `supabase_private_helpers.sql` — moves the six RLS helper functions from
+    `public` to a private `app` schema so they no longer appear under
+    `/rest/v1/rpc`, takes two admin functions off the REST surface, and drops
+    four unused indexes. Must run after step 22
+24. `supabase_studio_pages.sql` — the `studio_pages` table. Applied to
+    production on 2026-11-08 and recorded here afterwards; nothing in this
+    repository uses the table. Must run after step 23, whose `app` helpers its
+    policies call
+25. `supabase_grant_alignment.sql` — revokes the EXECUTE grants that a fresh
+    project still carries on eight functions and production does not. Run last
+
+`supabase_slack_notify.sql` is not in this list. It is the Slack alert
+pipeline, applied to production separately; it needs `pg_net` and secrets that
+live only in the Supabase dashboard (see `docs/SLACK.md`).
+
+Steps 1 to 25 are what `npm run e2e:db` applies to an empty database, and
+`tests/e2eMigrationOrder.test.js` fails if this list and that one disagree.
+`docs/DATABASE.md` ("Checking for drift") describes how to compare the result
+with production.
 
 ## Roles
 
