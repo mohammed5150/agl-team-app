@@ -64,6 +64,10 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Reads the repository and nothing else. Uploading the failure artifact
+    # uses the run's own artifact service, not the GITHUB_TOKEN scopes below.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v5
