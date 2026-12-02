@@ -58,7 +58,10 @@ export const theme = {
   bg:"#0b1a2b", card:"rgba(255,255,255,0.04)", cs:"#111f30",
   ch:"rgba(255,255,255,0.07)", bd:"rgba(255,255,255,0.08)", bl:"rgba(255,255,255,0.12)",
   pet:"#15425f", pl:"#1a5a80", or:"#e8702a", ol:"#f5923e", yl:"#f5a623",
-  tx:"#f0f4f8", ts:"#94a3b8", td:"#64748b",
+  // td was #64748b: 3.5 to 3.7:1 on the page, card and sidebar backgrounds,
+  // below the 4.5:1 that small text needs. #8593a6 measures 5.3 to 5.6:1 on
+  // the same three and still sits below ts in the hierarchy.
+  tx:"#f0f4f8", ts:"#94a3b8", td:"#8593a6",
   gn:"#10b981", rd:"#ef4444", bu:"#38bdf8", pu:"#a78bfa", cy:"#22d3ee",
   gp:"linear-gradient(135deg,#15425f,#1a5a80)",
   ga:"linear-gradient(135deg,#e8702a,#f5923e)"

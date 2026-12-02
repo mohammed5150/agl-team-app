@@ -42,6 +42,10 @@ import { Ic } from "./src/components/icons.jsx";
 
 const { useState, useCallback, useEffect, useRef } = React;
 
+// Below this width the sidebar is a drawer. Matches the .hide-md breakpoint
+// in index.html.
+const MOBILE_QUERY = "(max-width: 768px)";
+
 function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [loginId, setLoginId] = useState("");
@@ -49,7 +53,20 @@ function App() {
   const [loginError, setLoginError] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [nav, setNav] = useState("dashboard");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // On a phone the sidebar is a drawer over the page, closed until asked for.
+  // It used to open at 230px beside the content on every screen, which left a
+  // 390px phone 160px of page and pushed Logout off the edge.
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(MOBILE_QUERY).matches
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobile);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia(MOBILE_QUERY);
+    const onChange = e => { setIsMobile(e.matches); setSidebarOpen(!e.matches); };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [employees, setEmployees] = useState(INITIAL_EMPLOYEES);
   const [viewEmployee, setViewEmployee] = useState(null);
   const [leaveRequests, setLeaveRequests] = useState(INITIAL_LEAVE_REQUESTS);
@@ -1323,7 +1340,19 @@ function App() {
   return (
     <div style={{ display:"flex", minHeight:"100vh", background:theme.bg }}>
       {/* SIDEBAR */}
-      <nav aria-label="Main navigation" style={{
+      {isMobile && sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)} aria-hidden="true" style={{
+          position:"fixed", inset:0, background:"rgba(0,0,0,0.55)", zIndex:40
+        }} />
+      )}
+      <nav aria-label="Main navigation" style={isMobile ? {
+        position:"fixed", top:0, bottom:0, left:0, zIndex:50, width:260, maxWidth:"82vw",
+        transform: sidebarOpen ? "translateX(0)" : "translateX(-100%)",
+        visibility: sidebarOpen ? "visible" : "hidden",
+        transition:"transform 0.25s ease, visibility 0.25s",
+        background:"rgb(13,31,48)", borderRight:`1px solid ${theme.bd}`,
+        display:"flex", flexDirection:"column", overflow:"hidden"
+      } : {
         width: sidebarOpen ? 230 : 56, transition:"width 0.3s",
         background:"rgba(13,31,48,0.95)", borderRight:`1px solid ${theme.bd}`,
         display:"flex", flexDirection:"column", overflow:"hidden", flexShrink:0
@@ -1347,8 +1376,14 @@ function App() {
             const isA = nav === it.key;
             const bd2 = it.key === "approvals" && pc > 0;
             return (
-              <div key={it.key} onClick={() => { setNav(it.key); setViewEmployee(null); setShowNotif(false); }}
+              <button type="button" key={it.key} aria-current={isA ? "page" : undefined}
+                title={sidebarOpen ? undefined : it.label} aria-label={it.label}
+                onClick={() => {
+                  setNav(it.key); setViewEmployee(null); setShowNotif(false);
+                  if (isMobile) setSidebarOpen(false);
+                }}
                 style={{
+                  width:"100%", border:"none", fontFamily:"inherit", textAlign:"left", minHeight:40,
                   display:"flex", alignItems:"center", gap:8,
                   padding: sidebarOpen ? "9px 12px" : "9px 0",
                   justifyContent: sidebarOpen ? "flex-start" : "center",
@@ -1364,7 +1399,7 @@ function App() {
                   background:theme.rd, color:"#fff", fontSize:8, fontWeight:800,
                   display:"flex", alignItems:"center", justifyContent:"center"
                 }}>{pc}</span>}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -1392,19 +1427,31 @@ function App() {
         <div style={{
           height:52, background:"rgba(13,31,48,0.9)",
           borderBottom:`1px solid ${theme.bd}`,
-          display:"flex", alignItems:"center", justifyContent:"space-between", padding:"0 20px",
+          display:"flex", alignItems:"center", justifyContent:"space-between",
+          padding: isMobile ? "0 12px" : "0 20px", gap:8,
           position:"sticky", top:0, zIndex:10
         }}>
           <div style={{ display:"flex", alignItems:"center", gap:12 }}>
-            <button onClick={() => setSidebarOpen(!sidebarOpen)} style={{
-              background:"none", border:"none", color:theme.td, cursor:"pointer", fontSize:18
-            }}><Ic name="menu" size={18} /></button>
+            <button type="button" onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label={sidebarOpen ? "Close menu" : "Open menu"} aria-expanded={sidebarOpen}
+              style={{
+                background:"none", border:"none", color:theme.ts, cursor:"pointer", fontSize:18,
+                width:44, height:44, marginLeft:-12, flexShrink:0,
+                display:"flex", alignItems:"center", justifyContent:"center"
+              }}><Ic name="menu" size={18} /></button>
             <h1 style={{ color:theme.tx, fontSize:16, fontWeight:700, margin:0 }}>
               {viewEmployee ? viewEmployee.name : (ni.find(n => n.key === nav)?.label || "")}
             </h1>
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:10, position:"relative" }}>
-            <div onClick={() => setShowNotif(!showNotif)} style={{ position:"relative", cursor:"pointer", padding:4 }}>
+            <button type="button" onClick={() => setShowNotif(!showNotif)}
+              aria-label={mn.length > 0 ? `Notifications, ${mn.length} unread` : "Notifications"}
+              aria-expanded={showNotif}
+              style={{
+                position:"relative", cursor:"pointer", background:"none", border:"none", color:"inherit",
+                width:44, height:44, flexShrink:0,
+                display:"flex", alignItems:"center", justifyContent:"center"
+              }}>
               <Ic name="bell" size={18} />
               {mn.length > 0 && (
                 <span style={{
@@ -1413,7 +1460,7 @@ function App() {
                   display:"flex", alignItems:"center", justifyContent:"center"
                 }}>{mn.length}</span>
               )}
-            </div>
+            </button>
             {showNotif && (
               <NotifPanel
                 notifs={myNotifs}
@@ -1423,7 +1470,9 @@ function App() {
                 onGoTo={(key) => { setNav(key); setViewEmployee(null); setShowNotif(false); }}
               />
             )}
-            <Bd text={rb.l} color={rb.c} />
+            {/* The role is already shown under the name in the menu; on a phone
+                the header has no room to repeat it. */}
+            {!isMobile && <Bd text={rb.l} color={rb.c} />}
             <button onClick={logout} style={{
               background:theme.card, border:`1px solid ${theme.bd}`, borderRadius:8,
               color:theme.ts, padding:"5px 12px", fontSize:11, cursor:"pointer", fontWeight:600
@@ -1432,7 +1481,7 @@ function App() {
         </div>
 
         <div style={{
-          flex:1, padding:20, overflowY:"auto",
+          flex:1, padding: isMobile ? 14 : 20, overflowY:"auto", minWidth:0,
           background:"radial-gradient(ellipse at 50% 0%,rgba(21,66,95,0.08) 0%,transparent 50%)"
         }}>
           {viewEmployee ? (
