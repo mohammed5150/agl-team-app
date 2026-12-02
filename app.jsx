@@ -125,7 +125,6 @@ function App() {
   const prevEmployeesRef     = useRef([]);
   const prevLeaveRequestsRef = useRef([]);
   const prevOvertimeRef      = useRef([]);
-  const prevAnnouncementsRef = useRef([]);
   const prevNotificationsRef = useRef([]);
   const loadingRef = useRef(false);
   // Monotonic load counter. A load that was overtaken (the user signed out, or
@@ -254,7 +253,6 @@ function App() {
       prevEmployeesRef.current     = emps;
       prevLeaveRequestsRef.current = lrs;
       prevOvertimeRef.current      = ots;
-      prevAnnouncementsRef.current = anns;
       // Seed notifications if empty
       let nfs;
       if (!nfsR.data || nfsR.data.length === 0) {
@@ -309,7 +307,6 @@ function App() {
             const { data } = await supa.from("announcements").select("*").order("date", { ascending: false });
             if (data) {
               const fresh = data.map(annFromDb);
-              prevAnnouncementsRef.current = fresh;
               setAnnouncements(fresh);
             }
           })
@@ -508,22 +505,11 @@ function App() {
     return () => clearTimeout(t);
   }, [overtimeRequests, failSync]);
 
-  useEffect(() => {
-    if (!hydrated.current || !supa) return;
-    const t = setTimeout(() => {
-      const baseline = prevAnnouncementsRef.current;
-      // Only advance the diff baseline once the write is known to have landed.
-      // Advancing it unconditionally drops failed rows out of every future
-      // diff, so a rejected write was never retried and local state silently
-      // diverged from the database.
-      saveRows(supa, "announcements", baseline, announcements, annToDb)
-        .then(r => {
-          if (!r.ok) { failSync("Couldn't save announcement changes", "announcements", r.error); return; }
-          if (prevAnnouncementsRef.current === baseline) prevAnnouncementsRef.current = announcements;
-        });
-    }, 400);
-    return () => clearTimeout(t);
-  }, [announcements, failSync]);
+  // Announcements are no longer synced from here. They are written when the
+  // user acts (addAnn / delAnn below) and shown once the database has accepted
+  // the write. The compare-and-push effect that used to sit here could not
+  // express a DELETE at all, so a deleted announcement only ever left the
+  // screen: it was still in the database and came back on the next load.
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
@@ -1177,38 +1163,92 @@ function App() {
     if (viewEmployee?.id === eid) setViewEmployee(p => ({ ...p, documents:(p.documents||[]).filter(d => d.id !== did) }));
   }, [currentUser, viewEmployee]);
 
-  const addAnn = useCallback(a => {
-    const id = newRecordId("ANN");
+  // ---------------------------------------------------------------------
+  // Direct saves. The change goes to the database first; the screen is
+  // updated from the result. A refusal leaves the screen as it was and is
+  // reported with its cause (failSync), instead of showing a change that was
+  // never stored.
+  // ---------------------------------------------------------------------
+
+  // Keep the notifications diff baseline in step with a change that has
+  // ALREADY been stored, so the remaining compare-and-push effect does not
+  // send it a second time. The same change is applied to the baseline rather
+  // than replacing it: replacing it would also mark as stored any
+  // notification another handler added a moment ago and has not sent yet.
+  const notifsStored = useCallback(change => {
+    prevNotificationsRef.current = change(prevNotificationsRef.current);
+    setNotifications(change);
+  }, []);
+
+  const addAnn = useCallback(async a => {
+    if (!supa) { setSyncError("Backend unavailable — the announcement was not posted"); return { ok: false }; }
+    const now = new Date().toISOString();
     const newAnn = {
-      id, title:a.title, message:a.message, priority:a.priority,
-      pinned:a.pinned || false, date:new Date().toISOString(),
+      id: newRecordId("ANN"), title:a.title, message:a.message, priority:a.priority,
+      pinned:a.pinned || false, date:now,
       by:currentUser.name, target:a.target || "all"
     };
+    const saved = await supa.from("announcements").insert(annToDb(newAnn));
+    if (saved.error) {
+      failSync("Couldn't post the announcement", "announcements", saved.error);
+      return { ok: false };
+    }
     setAnnouncements(p => [newAnn, ...p]);
-    // Notify all targeted employees
+
+    // Notify all targeted employees. The announcement itself is stored by
+    // now, so a failure here is reported but does not undo it.
     const targets = a.target === "all"
       ? employees.map(e => e.id)
       : employees.filter(e => e.section === a.target).map(e => e.id);
-    setNotifications(p => [
-      ...targets.map((eid) => ({ id: nfId(), to:eid, type:"announcement",
-        message:`${a.title}`, read:false, date:new Date().toISOString(), annId:id
-      })),
-      ...p
-    ]);
-  }, [currentUser, employees]);
+    if (!targets.length) return { ok: true };
+    const notes = targets.map(eid => ({
+      id: nfId(), to:eid, type:"announcement", message:`${a.title}`, read:false, date:now, annId:newAnn.id
+    }));
+    const told = await supa.from("notifications").insert(notes.map(nfToDb));
+    if (told.error) {
+      failSync("Announcement posted, but the team could not be notified", "notifications", told.error);
+      return { ok: true };
+    }
+    notifsStored(p => [...notes, ...p]);
+    return { ok: true };
+  }, [currentUser, employees, failSync, notifsStored]);
 
-  const delAnn = useCallback(id => {
+  const delAnn = useCallback(async id => {
+    if (!supa) { setSyncError("Backend unavailable — the announcement was not deleted"); return { ok: false }; }
+    // .select() asks for the deleted row back. A DELETE that RLS filters out
+    // is not an error to Postgres, it simply removes nothing; no row returned
+    // is how a refusal is told apart from a success.
+    const res = await supa.from("announcements").delete().eq("id", id).select("id");
+    if (res.error || !res.data || !res.data.length) {
+      failSync("Couldn't delete the announcement", "announcements",
+        res.error || { code: "NOT_SAVED", message: `announcements ${id}: the delete was refused or the row no longer exists` });
+      return { ok: false };
+    }
     setAnnouncements(p => p.filter(a => a.id !== id));
-  }, []);
+    return { ok: true };
+  }, [failSync]);
 
-  const markNotifRead = useCallback(nid => {
-    setNotifications(p => p.map(n => n.id === nid ? { ...n, read:true } : n));
-  }, []);
+  const markNotifRead = useCallback(async nid => {
+    if (!supa) return;
+    const res = await supa.from("notifications").update({ read: true }).eq("id", nid).select("id");
+    if (res.error || !res.data || !res.data.length) {
+      failSync("Couldn't mark the notification as read", "notifications",
+        res.error || { code: "NOT_SAVED", message: `notifications ${nid}: the update was refused or the row no longer exists` });
+      return;
+    }
+    notifsStored(p => p.map(n => n.id === nid ? { ...n, read:true } : n));
+  }, [failSync, notifsStored]);
 
-  const markAllRead = useCallback(() => {
-    if (!currentUser) return;
-    setNotifications(p => p.map(n => n.to === currentUser.id ? { ...n, read:true } : n));
-  }, [currentUser]);
+  const markAllRead = useCallback(async () => {
+    if (!currentUser || !supa) return;
+    const me = currentUser.id;
+    const res = await supa.from("notifications").update({ read: true }).eq("to_user", me).eq("read", false);
+    if (res.error) {
+      failSync("Couldn't mark notifications as read", "notifications", res.error);
+      return;
+    }
+    notifsStored(p => p.map(n => n.to === me ? { ...n, read:true } : n));
+  }, [currentUser, failSync, notifsStored]);
 
   const mn = currentUser ? notifications.filter(n => n.to === currentUser.id && !n.read) : [];
   const myNotifs = currentUser ? notifications.filter(n => n.to === currentUser.id) : [];
