@@ -16,7 +16,7 @@ import {
 import { canSetRatingTier, canViewAuditLog, canOffboardEmployee } from "./src/authz.js";
 import { auditFromDb } from "./src/auditLog.js";
 import { classifyPortalLoad, degradedMessage, mergeRoster, LOAD_FAILED_MESSAGE } from "./src/portalLoad.js";
-import { installErrorReporting, setRoute, reportError } from "./src/errorReporter.js";
+import { installErrorReporting, setRoute, reportError, describeSyncFailure } from "./src/errorReporter.js";
 import { supa, subscribePush, unsubscribePush, sendPush, sendSlack, diffFieldsById, empToDb, empFromDb, lrToDb, lrFromDb, otToDb, otFromDb, annToDb, annFromDb, nfToDb, nfFromDb, saveRows, pushSupported } from "./src/supabasePortal.js";
 import { Logo, Bd, Bt } from "./src/uiPrimitives.jsx";
 import { LoginPage } from "./src/LoginPage.jsx";
@@ -59,6 +59,16 @@ function App() {
   const [selectedMonth, setSelectedMonth] = useState(defaultAttMonth());
   const [showNotif, setShowNotif] = useState(false);
   const [syncError, setSyncError] = useState("");
+  // A write the database did not accept: show the banner, and report it with
+  // the table and the database's own reason. The ref tells the banner effect
+  // further down that this banner has already been reported in detail, so it
+  // is not filed a second time without the detail.
+  const syncDetailedRef = useRef("");
+  const failSync = useCallback((banner, table, error) => {
+    reportError({ kind: "sync", message: describeSyncFailure(banner, table, error) });
+    syncDetailedRef.current = banner;
+    setSyncError(banner);
+  }, []);
   // "Skip for now" only defers onboarding for this session; it is never persisted.
   const [onboardingSkipped, setOnboardingSkipped] = useState(false);
   // Audit entries are fetched on demand rather than with the rest of the
@@ -441,12 +451,12 @@ function App() {
       Promise.all(writes)
         .then(rs => {
           const bad = rs.find(r => r.error);
-          if (bad) { console.error("employees write:", bad.error); setSyncError("Couldn't save employee changes"); return; }
+          if (bad) { failSync("Couldn't save employee changes", "employees", bad.error); return; }
           if (prevEmployeesRef.current === baseline) prevEmployeesRef.current = employees;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [employees]);
+  }, [employees, failSync]);
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
@@ -461,12 +471,12 @@ function App() {
       // refused by the INSERT policy. See saveRows in src/supabasePortal.js.
       saveRows(supa, "leave_requests", baseline, leaveRequests, lrToDb)
         .then(r => {
-          if (!r.ok) { console.error("leave_requests save:", r.error); setSyncError("Couldn't save leave request changes"); return; }
+          if (!r.ok) { failSync("Couldn't save leave request changes", "leave_requests", r.error); return; }
           if (prevLeaveRequestsRef.current === baseline) prevLeaveRequestsRef.current = leaveRequests;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [leaveRequests]);
+  }, [leaveRequests, failSync]);
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
@@ -474,12 +484,12 @@ function App() {
       const baseline = prevOvertimeRef.current;
       saveRows(supa, "overtime_requests", baseline, overtimeRequests, otToDb)
         .then(r => {
-          if (!r.ok) { console.error("overtime_requests save:", r.error); setSyncError("Couldn't save overtime changes"); return; }
+          if (!r.ok) { failSync("Couldn't save overtime changes", "overtime_requests", r.error); return; }
           if (prevOvertimeRef.current === baseline) prevOvertimeRef.current = overtimeRequests;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [overtimeRequests]);
+  }, [overtimeRequests, failSync]);
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
@@ -491,12 +501,12 @@ function App() {
       // diverged from the database.
       saveRows(supa, "announcements", baseline, announcements, annToDb)
         .then(r => {
-          if (!r.ok) { console.error("announcements save:", r.error); setSyncError("Couldn't save announcement changes"); return; }
+          if (!r.ok) { failSync("Couldn't save announcement changes", "announcements", r.error); return; }
           if (prevAnnouncementsRef.current === baseline) prevAnnouncementsRef.current = announcements;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [announcements]);
+  }, [announcements, failSync]);
 
   useEffect(() => {
     if (!hydrated.current || !supa) return;
@@ -508,12 +518,12 @@ function App() {
       // diverged from the database.
       saveRows(supa, "notifications", baseline, notifications, nfToDb)
         .then(r => {
-          if (!r.ok) { console.error("notifications save:", r.error); setSyncError("Couldn't save notification changes"); return; }
+          if (!r.ok) { failSync("Couldn't save notification changes", "notifications", r.error); return; }
           if (prevNotificationsRef.current === baseline) prevNotificationsRef.current = notifications;
         });
     }, 400);
     return () => clearTimeout(t);
-  }, [notifications]);
+  }, [notifications, failSync]);
 
   // Load the audit trail. Capped at 500 entries — enough to answer "what
   // happened recently" without pulling a table that only grows; the CSV export
@@ -586,7 +596,10 @@ function App() {
   // fault this app has, and the toast is seen by one person for six seconds.
   useEffect(() => {
     if (!syncError) return;
-    reportError({ kind: "sync", message: syncError });
+    // failSync has already filed this one, with the table and the database's
+    // own reason. Only the banners raised elsewhere are reported from here.
+    if (syncDetailedRef.current !== syncError) reportError({ kind: "sync", message: syncError });
+    syncDetailedRef.current = "";
     const t = setTimeout(() => setSyncError(""), 6000);
     return () => clearTimeout(t);
   }, [syncError]);

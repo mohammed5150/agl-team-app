@@ -20,7 +20,7 @@ in `.github/workflows/ci.yml`, on Linux only.
 `app.jsx` owns state, routing and the Supabase sync, and no unit test mounts
 it. `scripts/smoke.mjs` proves the app comes up and deliberately stops there.
 Nothing checked that a user could actually sign in, apply for leave, or have
-it approved. This suite does, and on its first run it found five defects that
+it approved. This suite does, and on its first run it found six defects that
 every other gate had passed (see "Defects this suite found").
 
 ## It cannot touch production
@@ -74,7 +74,7 @@ Every test starts with no leave requests, overtime requests or notifications.
 |---|---|
 | `auth.e2e.mjs` | sign-in per role, refusal of an unapproved address, wrong password, sign-out |
 | `access.e2e.mjs` | sidebar per role (from `src/nav.js`), deep-link refusal, and the database boundary asked directly over the API |
-| `leave.e2e.mjs` | apply, form validation, team-lead queue, each approval stage, withdrawal, two-device IDs, the whole chain with notification |
+| `leave.e2e.mjs` | apply, form validation, team-lead queue, each approval stage, withdrawal, two-device IDs, the whole chain with notification, error report for a refused save |
 | `overtime.e2e.mjs` | claim, form validation, manager read-only view, team-lead approval |
 
 Not covered: first-time sign-up and onboarding, password reset (needs the
@@ -83,7 +83,7 @@ training, announcements, push and Slack notifications, realtime updates.
 
 ## Defects this suite found
 
-All five were present when the suite was first run and passed every other
+All six were present when the suite was first run and passed every other
 gate. Each now has a test that fails if it comes back.
 
 **Approvals, rejections and withdrawals were not saved.** `app.jsx` saved
@@ -108,6 +108,11 @@ to make it `text` but used `create table if not exists`, which does nothing
 to a table that already exists. The app's `NF-…` ids were refused. Production
 had been converted by hand, so only a database built from the migrations
 showed it. The migration now converts the column in place.
+
+**A refused save left no usable record.** The banner text was reported to
+`client_errors`, but only the banner text: not which table, and not whether
+the database refused the write or the connection dropped. `failSync` in
+`app.jsx` now files the table and the database's own code and message.
 
 **Logout could hang.** It awaited `navigator.serviceWorker.ready`, which never
 settles when no service worker registers. Fixed by `serviceWorkerReady`, which

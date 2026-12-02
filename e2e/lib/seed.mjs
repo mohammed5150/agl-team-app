@@ -56,9 +56,9 @@ async function ensureAuthUser(stack, email) {
 }
 
 const CLEAR_REQUESTS =
-  "truncate public.leave_requests, public.overtime_requests, public.notifications;";
+  "truncate public.leave_requests, public.overtime_requests, public.notifications, public.client_errors;";
 
-/** Remove every request and notification. Run before each test. */
+/** Remove every request, notification and error report. Run before each test. */
 export function clearRequests() {
   assertLocal(requireStack().apiUrl);
   sql(CLEAR_REQUESTS, { label: "clear requests" });
