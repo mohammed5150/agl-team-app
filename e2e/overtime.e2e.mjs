@@ -4,7 +4,7 @@
 import {
   test, expect, signIn, openNav, requestCard, isoDate, USERS,
 } from "./fixtures.mjs";
-import { OT_STATUS_LABELS } from "../src/constants.js";
+import { OT_STATUS_LABELS } from "./lib/app-source.mjs";
 import { sql } from "./lib/stack.mjs";
 import { insertRequest } from "./lib/seed.mjs";
 

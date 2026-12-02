@@ -2,7 +2,7 @@
 // flow where a fault locks the whole team out.
 
 import { test, expect, signIn, signOut, USERS, PASSWORD } from "./fixtures.mjs";
-import { NOT_REGISTERED_MESSAGE } from "../src/teamDirectory.js";
+import { NOT_REGISTERED_MESSAGE } from "./lib/app-source.mjs";
 
 const ROLE_BADGE = { employee: "Employee", teamlead: "Team Leader", manager: "Manager" };
 

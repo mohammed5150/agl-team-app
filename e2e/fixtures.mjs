@@ -17,7 +17,7 @@
 // tests do not depend on the internet and do not send traffic anywhere.
 
 import { test as base, expect } from "@playwright/test";
-import { SUPABASE_URL, SUPABASE_KEY } from "../src/supabasePortal.js";
+import { SUPABASE_URL, SUPABASE_KEY } from "./lib/app-source.mjs";
 import { requireStack, assertLocal } from "./lib/stack.mjs";
 import { USERS, PASSWORD, clearRequests } from "./lib/seed.mjs";
 

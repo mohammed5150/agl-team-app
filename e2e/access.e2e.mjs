@@ -7,7 +7,7 @@
 // client would.
 
 import { test, expect, signIn, USERS, PASSWORD } from "./fixtures.mjs";
-import { navItemsForRole } from "../src/nav.js";
+import { navItemsForRole } from "./lib/app-source.mjs";
 import { requireStack, sql } from "./lib/stack.mjs";
 
 for (const role of Object.keys(USERS)) {
