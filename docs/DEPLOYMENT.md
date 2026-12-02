@@ -2,8 +2,8 @@
 
 > **STATUS: PAUSED (2026-08-22).** The migration below was never executed —
 > no Pages project was created and DNS was never cut over. Netlify works
-> fine and remains the production host (https://auh-adb-portal.netlify.app,
-> auto-deploying `main`). The steps are kept only in case the migration is
+> fine and remains the production host (https://auh-agl.com, served by the
+> Netlify project `auh-adb-portal`, auto-deploying `main`). The steps are kept only in case the migration is
 > ever revived; do not follow them as part of routine deployment.
 
 The portal is a static bundle (`dist/`) plus Supabase. Hosting therefore only

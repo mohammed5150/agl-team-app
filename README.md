@@ -24,7 +24,10 @@ kept in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) in case it is ever revived.
 `tests/securityHeaders.test.js` refuses to let `_headers` and the `index.html`
 meta tag disagree.
 
-- Production: https://auh-adb-portal.netlify.app
+- Production: https://auh-agl.com (Netlify project `auh-adb-portal`). This is
+  the one address to give the team. Netlify also answers on
+  `auh-adb-portal.netlify.app` with the same build; that address cannot be
+  switched off and is not the one to share or monitor.
 
 ## Project structure
 

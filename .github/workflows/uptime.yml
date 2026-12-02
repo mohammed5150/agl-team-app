@@ -30,7 +30,7 @@ permissions:
   issues: write
 
 env:
-  PORTAL_URL: https://auh-adb-portal.netlify.app
+  PORTAL_URL: https://auh-agl.com
 
 jobs:
   check:

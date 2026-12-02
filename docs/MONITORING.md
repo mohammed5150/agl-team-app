@@ -61,8 +61,15 @@ phone.
 If any of that is not good enough, replace it with a real monitor. Better
 Stack, UptimeRobot and Pingdom all have free tiers that check every minute
 from several regions and can send a push notification or SMS. Point one at
-`https://auh-adb-portal.netlify.app` and **delete `uptime.yml`** — two
+`https://auh-agl.com` and **delete `uptime.yml`** — two
 monitors disagreeing is worse than one.
+
+The address watched is the team's real one, `https://auh-agl.com`, exactly as
+written: `www.` and plain `http://` answer with a redirect, and the check does
+not follow redirects, so either would read as an outage. Netlify also serves
+the same build on `auh-adb-portal.netlify.app`. Watching that address instead
+(as this workflow once did) stays green when the domain's DNS record or
+certificate fails, which is an outage for everyone using the real address.
 
 ### The most likely outage, by far
 
